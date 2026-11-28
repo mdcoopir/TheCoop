@@ -1,0 +1,17 @@
+export const USER_ROLES = {
+  TENANT: "TENANT",
+  LANDLORD: "LANDLORD",
+  BOTH: "BOTH",
+  ADMIN: "ADMIN",
+};
+
+export const SUBSCRIPTION_TIERS = {
+  FREE: "FREE",
+  PREMIUM: "PREMIUM",
+};
+
+export const AD_PLACEMENTS = {
+  HOME_HERO: "HOME_HERO",
+  SEARCH_TOP: "SEARCH_TOP",
+  LISTING_SIDEBAR: "LISTING_SIDEBAR",
+};
