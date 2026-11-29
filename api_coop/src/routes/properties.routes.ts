@@ -197,6 +197,44 @@ router.get(
   }
 );
 
+// Add to src/routes/properties.routes.ts (BEFORE router.get("/:id", ...))
+router.get(
+  "/mine",
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const user = req.currentUser;
+      if (!user) return res.status(401).json({ error: "User profile not found" });
+
+      const myProperties = await db
+        .select({
+          id: properties.id,
+          title: properties.title,
+          propertyType: properties.propertyType,
+          city: properties.city,
+          stateProvince: properties.stateProvince,
+          maxGuests: properties.maxGuests,
+          baseNightlyRateCents: properties.baseNightlyRateCents,
+          status: properties.status,
+          createdAt: properties.createdAt,
+          coverPhotoUrl: sql<string | null>`(
+            SELECT storage_url FROM ${propertyPhotos} pp
+            WHERE pp.property_id = ${properties.id}
+            ORDER BY pp.is_cover DESC, pp.display_order ASC
+            LIMIT 1
+          )`,
+        })
+        .from(properties)
+        .where(eq(properties.landlordId, user.id))
+        .orderBy(sql`${properties.createdAt} DESC`);
+
+      return res.status(200).json({ properties: myProperties });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 // ===========================================================================
 // 2. GET PROPERTY DETAILS + PHOTOS + AVAILABILITY CALENDAR
 // ===========================================================================

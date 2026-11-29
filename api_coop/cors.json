@@ -1,0 +1,8 @@
+[
+  {
+    "origin": ["http://localhost:3000", "https://thecoop.com"],
+    "method": ["PUT", "GET", "HEAD", "OPTIONS"],
+    "responseHeader": ["Content-Type"],
+    "maxAgeSeconds": 3600
+  }
+]

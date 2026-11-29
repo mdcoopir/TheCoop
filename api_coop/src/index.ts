@@ -11,6 +11,9 @@ import connectRouter from "./routes/connect.routes.js";
 import propertiesRouter from "./routes/properties.routes.js";
 import adsRouter from "./routes/ads.routes.js";
 import usersRouter from "./routes/users.routes.js";
+import uploadsRouter from "./routes/uploads.routes.js";
+import adminRouter from "./routes/admin.routes.js";
+import tripsRouter from "./routes/trips.routes.js";
 
 const app = express();
 
@@ -27,6 +30,9 @@ app.use(
 // 2. Standard JSON parsing for all other routes
 app.use(express.json());
 
+app.use("/api/trips", tripsRouter);
+app.use("/api/admin", adminRouter);
+app.use("/api/uploads", uploadsRouter);
 app.use("/api/users", usersRouter);
 app.use("/api/ads", adsRouter);
 app.use("/api/properties", propertiesRouter);

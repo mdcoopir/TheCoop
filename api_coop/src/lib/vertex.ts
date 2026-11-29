@@ -12,16 +12,28 @@ export const ai = new GoogleGenAI({
 export const GEMINI_CHAT_MODEL = "gemini-2.5-flash";
 export const GEMINI_EMBEDDING_MODEL = "text-embedding-004";
 
+async function embedText(text: string): Promise<number[] | undefined> {
+  const embedRes = await ai.models.embedContent({
+    model: GEMINI_EMBEDDING_MODEL,
+    contents: text,
+  });
+
+  return embedRes.embeddings?.[0]?.values;
+}
+
+export async function generateDocumentEmbedding(content: string): Promise<number[]> {
+  const embedding = await embedText(content);
+  if (!embedding) {
+    throw new Error("Vertex AI did not return an embedding for the knowledge document.");
+  }
+  return embedding;
+}
+
 /**
  * Embeds a user question and retrieves the top matching platform help docs via pgvector
  */
 export async function searchKnowledgeBase(query: string, limit = 3) {
-  const embedRes = await ai.models.embedContent({
-    model: GEMINI_EMBEDDING_MODEL,
-    contents: query,
-  });
-
-  const vector = embedRes.embeddings?.[0]?.values;
+  const vector = await embedText(query);
   if (!vector) return [];
 
   const vectorLiteral = `[${vector.join(",")}]`;

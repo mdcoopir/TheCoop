@@ -1,0 +1,110 @@
+substitutions:
+  _REGION: us-central1
+  _AR_REPO: the-coop
+  _API_SERVICE: coop-api
+  _WEB_SERVICE: coop-web
+  _CLOUD_SQL_INSTANCE: ${PROJECT_ID}:us-central1:coop-postgres
+  _GCS_MEDIA_BUCKET: coop-media-${PROJECT_ID}
+  _CDN_BASE_URL: https://storage.googleapis.com/coop-media-${PROJECT_ID}
+  _API_PUBLIC_URL: https://coop-api-REPLACE_HASH-uc.a.run.app
+  _WEB_PUBLIC_URL: https://coop-web-REPLACE_HASH-uc.a.run.app
+  _VITE_FIREBASE_API_KEY: REPLACE_WITH_FIREBASE_API_KEY
+  _VITE_FIREBASE_AUTH_DOMAIN: ${PROJECT_ID}.firebaseapp.com
+  _VITE_STRIPE_PUBLISHABLE_KEY: pk_live_REPLACE_WITH_STRIPE_PK
+
+steps:
+  # -------------------------------------------------------------------------
+  # 1. BUILD & PUSH EXPRESS BACKEND IMAGE
+  # -------------------------------------------------------------------------
+  - name: gcr.io/cloud-builders/docker
+    id: build-api
+    args:
+      - build
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:${SHORT_SHA}
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:latest
+      - ./backend
+
+  - name: gcr.io/cloud-builders/docker
+    id: push-api
+    waitFor: [build-api]
+    args:
+      - push
+      - --all-tags
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}
+
+  # -------------------------------------------------------------------------
+  # 2. BUILD & PUSH SOLIDSTART SSR FRONTEND IMAGE
+  # -------------------------------------------------------------------------
+  - name: gcr.io/cloud-builders/docker
+    id: build-web
+    args:
+      - build
+      - --build-arg=VITE_API_URL=${_API_PUBLIC_URL}
+      - --build-arg=VITE_FIREBASE_API_KEY=${_VITE_FIREBASE_API_KEY}
+      - --build-arg=VITE_FIREBASE_AUTH_DOMAIN=${_VITE_FIREBASE_AUTH_DOMAIN}
+      - --build-arg=VITE_FIREBASE_PROJECT_ID=${PROJECT_ID}
+      - --build-arg=VITE_STRIPE_PUBLISHABLE_KEY=${_VITE_STRIPE_PUBLISHABLE_KEY}
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:${SHORT_SHA}
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:latest
+      - ./frontend
+
+  - name: gcr.io/cloud-builders/docker
+    id: push-web
+    waitFor: [build-web]
+    args:
+      - push
+      - --all-tags
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}
+
+  # -------------------------------------------------------------------------
+  # 3. DEPLOY EXPRESS API TO CLOUD RUN (WITH CLOUD SQL & SECRET MANAGER)
+  # -------------------------------------------------------------------------
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    id: deploy-api
+    waitFor: [push-api]
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_API_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:${SHORT_SHA}
+      - --region=${_REGION}
+      - --platform=managed
+      - --allow-unauthenticated
+      - --port=8080
+      - --cpu=1
+      - --memory=512Mi
+      - --min-instances=0
+      - --max-instances=10
+      - --add-cloudsql-instances=${_CLOUD_SQL_INSTANCE}
+      - --set-env-vars=NODE_ENV=production,GCP_PROJECT_ID=${PROJECT_ID},GCP_LOCATION=${_REGION},GCS_MEDIA_BUCKET=${_GCS_MEDIA_BUCKET},CDN_BASE_URL=${_CDN_BASE_URL},FRONTEND_ORIGIN=${_WEB_PUBLIC_URL}
+      - --set-secrets=DATABASE_URL=coop-database-url:latest,STRIPE_SECRET_KEY=coop-stripe-secret-key:latest,STRIPE_WEBHOOK_SECRET=coop-stripe-webhook-secret:latest,STRIPE_PREMIUM_MONTHLY_PRICE_ID=coop-stripe-monthly-price:latest,STRIPE_PREMIUM_ANNUAL_PRICE_ID=coop-stripe-annual-price:latest
+
+  # -------------------------------------------------------------------------
+  # 4. DEPLOY SOLIDSTART SSR FRONTEND TO CLOUD RUN
+  # -------------------------------------------------------------------------
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    id: deploy-web
+    waitFor: [push-web, deploy-api]
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_WEB_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:${SHORT_SHA}
+      - --region=${_REGION}
+      - --platform=managed
+      - --allow-unauthenticated
+      - --port=8080
+      - --cpu=1
+      - --memory=512Mi
+      - --min-instances=0
+      - --max-instances=10
+
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:${SHORT_SHA}
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:${SHORT_SHA}

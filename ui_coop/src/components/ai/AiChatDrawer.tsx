@@ -30,15 +30,18 @@ export default function AiChatDrawer() {
   ]);
   const [input, setInput] = createSignal("");
   const [isStreaming, setIsStreaming] = createSignal(false);
+  const [scrollEl, setScrollEl] = createSignal<HTMLDivElement | null>(null);
 
-  let scrollContainerRef: HTMLDivElement | undefined;
-
-  // Auto-scroll to bottom when messages or streamed tokens update
+  // Solid 2.0 two-argument createEffect(compute, effect)
   createEffect(
-    () => messages(),
-    () => {
-      if (scrollContainerRef) {
-        scrollContainerRef.scrollTop = scrollContainerRef.scrollHeight;
+    () => ({
+      count: messages().length,
+      lastContent: messages()[messages().length - 1]?.content ?? "",
+      el: scrollEl(),
+    }),
+    ({ el }) => {
+      if (el) {
+        el.scrollTop = el.scrollHeight;
       }
     }
   );
@@ -194,7 +197,7 @@ export default function AiChatDrawer() {
         )
       );
     } catch {
-      // Keep buttons active so user can retry on transient network failure
+      // Allow retry
     }
   };
 
@@ -242,7 +245,7 @@ export default function AiChatDrawer() {
           </div>
 
           {/* Streaming Message List */}
-          <div ref={scrollContainerRef} class="flex-1 overflow-y-auto py-4 space-y-3">
+          <div ref={setScrollEl} class="flex-1 overflow-y-auto py-4 space-y-3">
             <For each={messages()}>
               {(msg) => (
                 <div class={`chat ${msg.role === "USER" ? "chat-end" : "chat-start"}`}>

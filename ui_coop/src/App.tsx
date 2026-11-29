@@ -1,33 +1,32 @@
-import { Title } from '@solidjs/meta';
-import { Loading } from 'solid-js';
-import { paths, Router } from './router';
-import './App.css';
+import type { JSX } from "@solidjs/web";
+import { createRouter } from "@solidjs/router";
+import { fileRoutes } from "@solidjs/router/fs";
+import { pageRoutes } from "virtual:file-routes";
+import { Title } from "@solidjs/meta";
+import { AuthProvider } from "~/lib/auth-context";
+import NavBar from "~/components/layout/NavBar";
+import AiChatDrawer from "~/components/ai/AiChatDrawer";
+import "./app.css";
+
+const Router = createRouter({ routes: fileRoutes(pageRoutes) });
+
+function AppShell(props: { children?: JSX.Element }) {
+  return (
+    <AuthProvider>
+      <Title>The Coop | Short-Term Rentals</Title>
+      <div class="min-h-screen flex flex-col bg-base-100 text-base-content">
+        <NavBar />
+        <div class="flex-1">{props.children}</div>
+        <AiChatDrawer />
+      </div>
+    </AuthProvider>
+  );
+}
 
 export default function App() {
   return (
     <Router>
-      {(props) => (
-        <>
-          <Title>Solid App</Title>
-          <nav class="bg-slate-800 p-4">
-            <a
-              class="mx-0.5 inline-block rounded-lg px-3 py-1.5 font-semibold text-sky-300 no-underline transition-colors hover:bg-white/10 hover:text-sky-100 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-600"
-              href={paths()}
-            >
-              Home
-            </a>
-            <a
-              class="mx-0.5 inline-block rounded-lg px-3 py-1.5 font-semibold text-sky-300 no-underline transition-colors hover:bg-white/10 hover:text-sky-100 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-600"
-              href={paths.users()}
-            >
-              Users
-            </a>
-          </nav>
-          <Loading fallback={<main class="px-4 py-12">Loading…</main>}>
-            {props.children}
-          </Loading>
-        </>
-      )}
+      {(props) => <AppShell>{props.children}</AppShell>}
     </Router>
   );
 }
