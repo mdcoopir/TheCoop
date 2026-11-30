@@ -1,14 +1,13 @@
 {
-  "name": "example-with-tailwindcss",
-  "version": "0.0.0",
+  "name": "ui_coop",
+  "version": "1.0.0",
   "description": "",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "npm run typecheck && vite build",
+    "dev": "vinxi dev",
+    "build": "vinxi build",
+    "start": "vinxi start",
     "typecheck": "tsc --noEmit",
-    "serve": "vite preview",
-    "test": "vitest",
     "lint": "oxlint src"
   },
   "license": "MIT",
@@ -37,5 +36,8 @@
     "@stripe/stripe-js": "^10.4.0",
     "firebase": "^13.4.0",
     "solid-js": "^2.0.0"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "1.14.7"
   }
 }

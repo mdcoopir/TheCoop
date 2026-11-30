@@ -1,5 +1,4 @@
 @import "tailwindcss";
-/* css-lint-disable unknownAtRules */
 @plugin "daisyui" {
   themes: light --default, dark --prefersdark, corporate;
 }
