@@ -1,0 +1,11 @@
+.git
+.gitignore
+node_modules/
+api_coop/node_modules/
+ui_coop/node_modules/
+api_coop/dist/
+ui_coop/.output/
+ui_coop/.vinxi/
+.env
+**/.env
+**/.env.*

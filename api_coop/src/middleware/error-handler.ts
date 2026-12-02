@@ -1,4 +1,4 @@
-import { Request, Response, NextFunction } from "express";
+import type { Request, Response, NextFunction } from "express";
 
 export function errorHandler(err: any, _req: Request, res: Response, _next: NextFunction) {
   // PostgreSQL 23P01: exclusion_violation (thrown by no_overlapping_property_dates)

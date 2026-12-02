@@ -50,6 +50,10 @@ export async function createPendingBooking(input: CreateBookingInput) {
       })
       .returning();
 
+    if (!booking) {
+      throw new Error("Failed to create booking record");
+    }
+
     // 2. Lock calendar dates immediately — triggers PostgreSQL 23P01 if dates overlap
     await tx.insert(propertyCalendarBlocks).values({
       propertyId: property.id,

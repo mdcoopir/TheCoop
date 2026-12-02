@@ -1,5 +1,5 @@
-# Stage 1: Build SolidStart SSR Application (Vinxi / Nitro)
-FROM node:22-slim AS builder
+# Stage 1: Build the Solid client application
+FROM node:24-slim AS builder
 WORKDIR /app
 
 # Public build-time environment variables embedded into client bundle
@@ -21,17 +21,9 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-# Stage 2: Nitro SSR Server Runtime
-FROM node:22-slim AS runner
-WORKDIR /app
-
-ENV NODE_ENV=production
-ENV PORT=8080
-ENV HOST=0.0.0.0
-
-COPY --from=builder /app/.output ./.output
-
-USER node
+# Stage 2: Serve the static client build
+FROM nginx:alpine
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/dist/client /usr/share/nginx/html
 EXPOSE 8080
-
-CMD ["node", ".output/server/index.mjs"]
+CMD ["nginx", "-g", "daemon off;"]

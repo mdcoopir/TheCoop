@@ -1,8 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
-import { requireAuth, requireVerifiedIdentity, AuthenticatedRequest } from "../middleware/auth.js";
+import { requireAuth, requireVerifiedIdentity, type AuthenticatedRequest } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
-import { createPendingBooking } from "../services/booking.service.js";
+import { createPendingBooking } from "../services/bookings.service.js";
 
 const router = Router();
 

@@ -9,6 +9,8 @@ import {
   Crown,
   ArrowRight,
   Building2,
+  MapPin,
+  Star,
 } from "@lucide/solid";
 import AdSlot from "~/components/ads/AdSlot";
 import PropertyCard, { type PropertySummary } from "~/components/properties/PropertyCard";
@@ -61,25 +63,95 @@ export default function HomePage() {
       {/* =================================================================== */}
       {/* 1. HERO SECTION & DESTINATION SEARCH BAR                            */}
       {/* =================================================================== */}
-      <section class="bg-linear-to-br from-base-200 via-base-100 to-base-200 border-b border-base-300">
-        <div class="max-w-6xl mx-auto px-4 py-12 sm:py-16 space-y-8">
-          <div class="max-w-2xl space-y-3">
-            <span class="badge badge-primary badge-outline font-medium">
-              Verified Hosts & Instant Calendar Locks
-            </span>
-            <h1 class="text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight">
-              Find your next stay, backed by real-time availability.
-            </h1>
-            <p class="text-base opacity-75">
-              Book directly with ID-verified hosts, get instant price breakdowns with zero hidden
-              surprises, or ask our AI assistant to plan your trip.
-            </p>
+      <section class="relative isolate overflow-hidden border-b border-base-300 bg-base-200">
+        <div
+          aria-hidden="true"
+          class="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-primary/10 blur-3xl"
+        />
+        <div class="relative mx-auto max-w-7xl px-4 py-10 sm:py-14">
+          <div class="grid items-center gap-8 lg:grid-cols-2 lg:gap-12">
+            <div class="max-w-2xl space-y-4">
+              <span class="badge badge-primary badge-outline font-medium">
+                Verified Hosts & Instant Calendar Locks
+              </span>
+              <h1 class="text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl lg:text-6xl">
+                Find your next stay, backed by real-time availability.
+              </h1>
+              <p class="max-w-xl text-base leading-relaxed opacity-75 sm:text-lg">
+                Book directly with ID-verified hosts, get instant price breakdowns with zero hidden
+                surprises, or ask our AI assistant to plan your trip.
+              </p>
+              <div class="flex flex-wrap gap-x-5 gap-y-2 pt-1 text-sm font-medium">
+                <span class="inline-flex items-center gap-2">
+                  <ShieldCheck class="h-4 w-4 text-primary" /> Verified hosts
+                </span>
+                <span class="inline-flex items-center gap-2">
+                  <Star class="h-4 w-4 fill-amber-400 text-amber-500" /> Guest-first stays
+                </span>
+              </div>
+            </div>
+
+            <div class="relative mx-auto h-[22rem] w-full max-w-[40rem] sm:h-[28rem] lg:h-[31rem]">
+              <div
+                class="absolute inset-x-6 inset-y-3 overflow-hidden rounded-[2rem] shadow-2xl ring-1 ring-base-content/10"
+              >
+                <img
+                  src="https://images.unsplash.com/photo-1613490493576-7fde63acd811?auto=format&fit=crop&w=1400&q=85"
+                  alt="Modern vacation home with a pool and mountain views"
+                  class="h-full w-full object-cover"
+                />
+                <div
+                  class="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/10"
+                />
+                <div class="absolute bottom-6 right-6 text-right text-white sm:bottom-8 sm:right-8">
+                  <p class="mb-2 inline-flex items-center justify-end gap-1.5 text-sm font-medium">
+                    <MapPin class="h-4 w-4" /> Arizona & beyond
+                  </p>
+                  <p class="max-w-xs text-2xl font-bold leading-tight sm:text-3xl">
+                    A little more for a little less.
+                  </p>
+                </div>
+              </div>
+
+              <div
+                class="card absolute right-0 top-0 flex-row items-center gap-3 border border-base-300 bg-base-100 p-3 shadow-xl sm:right-1 sm:p-4"
+              >
+                <span class="grid h-10 w-10 place-items-center rounded-2xl bg-primary/10 text-primary">
+                  <ShieldCheck class="h-5 w-5" />
+                </span>
+                <span>
+                  <span class="block text-sm font-bold">Book with confidence</span>
+                  <span class="block text-xs opacity-70">Real, verified hosts</span>
+                </span>
+              </div>
+
+              <div
+                class="card absolute -bottom-1 left-0 w-36 overflow-hidden border border-base-300 bg-base-100 p-2 shadow-xl sm:bottom-1 sm:left-1 sm:w-44"
+              >
+                <img
+                  src="https://images.unsplash.com/photo-1510798831971-661eb04b3739?auto=format&fit=crop&w=500&q=80"
+                  alt="Cozy cabin tucked among evergreen trees"
+                  class="h-20 w-full rounded-xl object-cover sm:h-24"
+                  loading="lazy"
+                />
+                <span class="px-1 pt-1 text-xs font-semibold sm:text-sm">
+                  Find your quiet place
+                </span>
+              </div>
+
+              <div
+                class="absolute right-2 top-24 hidden rounded-full border border-base-300 bg-base-100/95 px-4 py-2 text-sm font-semibold shadow-lg sm:flex sm:items-center sm:gap-2"
+              >
+                <Star class="h-4 w-4 fill-amber-400 text-amber-500" />
+                Your next favorite view
+              </div>
+            </div>
           </div>
 
           {/* Search Bar Card */}
           <form
             onSubmit={handleHeroSearch}
-            class="card bg-base-100 border border-base-300 shadow-lg p-4 sm:p-5"
+            class="card relative z-10 mt-8 border border-base-300 bg-base-100 p-4 shadow-xl sm:p-5"
           >
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
               <label class="form-control lg:col-span-2">

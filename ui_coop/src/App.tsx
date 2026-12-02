@@ -6,7 +6,7 @@ import { Title } from "@solidjs/meta";
 import { AuthProvider } from "~/lib/auth-context";
 import NavBar from "~/components/layout/NavBar";
 import AiChatDrawer from "~/components/ai/AiChatDrawer";
-import "./app.css";
+import "./App.css";
 
 const Router = createRouter({ routes: fileRoutes(pageRoutes) });
 

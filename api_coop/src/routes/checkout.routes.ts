@@ -25,6 +25,10 @@ const bookingCheckoutSchema = z.object({
   bookingId: z.string().uuid(),
 });
 
+const premiumSubscriptionSchema = z.object({
+  interval: z.enum(["MONTHLY", "ANNUAL"]),
+});
+
 const adCheckoutSchema = z
   .object({
     propertyId: z.string().uuid().optional(),
@@ -186,10 +190,13 @@ router.post(
 router.post(
   "/premium-subscription",
   requireAuth,
+  validate({ body: premiumSubscriptionSchema }),
   async (req: AuthenticatedRequest, res: Response, next) => {
     try {
       const user = req.currentUser;
       if (!user) return res.status(401).json({ error: "User profile not found" });
+
+      const { interval } = req.body as z.infer<typeof premiumSubscriptionSchema>;
 
       if (user.tier === "PREMIUM") {
         return res.status(400).json({ error: "Account is already on the Premium tier" });
@@ -214,7 +221,12 @@ router.post(
       const session = await stripe.checkout.sessions.create({
         mode: "subscription",
         customer: stripeCustomerId,
-        line_items: [{ price: env.STRIPE_PREMIUM_PRICE_ID, quantity: 1 }],
+        line_items: [{
+          price: interval === "MONTHLY"
+            ? env.STRIPE_PREMIUM_MONTHLY_PRICE_ID
+            : env.STRIPE_PREMIUM_ANNUAL_PRICE_ID,
+          quantity: 1,
+        }],
         success_url: `${env.FRONTEND_URL}/account/subscription?status=success`,
         cancel_url: `${env.FRONTEND_URL}/account/subscription?status=cancelled`,
         // Matches webhooks.routes.ts -> checkout.session.completed
