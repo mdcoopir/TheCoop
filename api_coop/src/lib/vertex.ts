@@ -3,19 +3,39 @@ import { sql } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { env } from "../config/env.js";
 
-export const ai = new GoogleGenAI({
-  vertexai: true,
-  project: env.GCP_PROJECT_ID,
-  location: env.GCP_LOCATION,
-});
+const useGeminiApiKey = Boolean(env.GEMINI_API_KEY);
 
-export const GEMINI_CHAT_MODEL = "gemini-2.5-flash";
-export const GEMINI_EMBEDDING_MODEL = "text-embedding-004";
+// Gemini 3.5+ Flash models on Vertex AI are served on the "global" endpoint.
+// If GEMINI_API_KEY is configured, use the Gemini Developer API directly instead of Vertex AI.
+export const ai = useGeminiApiKey
+  ? new GoogleGenAI({ apiKey: env.GEMINI_API_KEY! })
+  : new GoogleGenAI({
+      vertexai: true,
+      project: env.GCP_PROJECT_ID,
+      location: env.VERTEX_LOCATION,
+    });
+
+// Vertex AI regional embedding models (e.g. text-embedding-005, 768 dims) run on regional endpoints (us-central1).
+const embeddingAi = useGeminiApiKey
+  ? ai
+  : new GoogleGenAI({
+      vertexai: true,
+      project: env.GCP_PROJECT_ID,
+      location: env.VERTEX_EMBEDDING_LOCATION,
+    });
+
+export const GEMINI_CHAT_MODEL = env.GEMINI_CHAT_MODEL;
+export const GEMINI_EMBEDDING_MODEL = useGeminiApiKey
+  ? "gemini-embedding-001"
+  : env.GEMINI_EMBEDDING_MODEL;
 
 async function embedText(text: string): Promise<number[] | undefined> {
-  const embedRes = await ai.models.embedContent({
+  const embedRes = await embeddingAi.models.embedContent({
     model: GEMINI_EMBEDDING_MODEL,
     contents: text,
+    ...(GEMINI_EMBEDDING_MODEL === "gemini-embedding-001"
+      ? { config: { outputDimensionality: 768 } }
+      : {}),
   });
 
   return embedRes.embeddings?.[0]?.values;

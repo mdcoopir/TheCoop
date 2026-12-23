@@ -42,6 +42,6 @@
     "moduleDetection": "force",
 
   },
-  "include": ["./src/**/*", "./tests/**/*", "./src/*"],
-  "exclude": ["./node_modules", "./dist"]
+  "include": ["./src/**/*"],
+  "exclude": ["./node_modules", "./dist", "./tests"]
 }

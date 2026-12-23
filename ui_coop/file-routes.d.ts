@@ -65,9 +65,21 @@ declare module "virtual:file-routes" {
       $$route?: undefined;
     },
     {
+      path: "/dashboard/calendar";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/dashboard/calendar"), Extract<"default", keyof typeof import("./src/routes/dashboard/calendar")>>>;
+      $$route?: undefined;
+    },
+    {
+      path: "/dashboard/financials";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/dashboard/financials"), Extract<"default", keyof typeof import("./src/routes/dashboard/financials")>>>;
+      $$route?: undefined;
+    },
+    {
       path: "/dashboard/";
       page: true;
-      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/dashboard/index"), Extract<"default", keyof typeof import("./src/routes/dashboard/index")>>>;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/dashboard/index"), Extract<"HostDashboardView" | "default", keyof typeof import("./src/routes/dashboard/index")>>>;
       $$route?: undefined;
     },
     {
@@ -83,9 +95,21 @@ declare module "virtual:file-routes" {
       $$route?: undefined;
     },
     {
+      path: "/messages/";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/messages/index"), Extract<"MessagesPanel" | "default", keyof typeof import("./src/routes/messages/index")>>>;
+      $$route?: undefined;
+    },
+    {
       path: "/properties/:id";
       page: true;
       $component: FileRouteLazyRef<Pick<typeof import("./src/routes/properties/[id]"), Extract<"default", keyof typeof import("./src/routes/properties/[id]")>>>;
+      $$route?: undefined;
+    },
+    {
+      path: "/properties/edit/:id";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/properties/edit/[id]"), Extract<"default", keyof typeof import("./src/routes/properties/edit/[id]")>>>;
       $$route?: undefined;
     },
     {
@@ -110,6 +134,12 @@ declare module "virtual:file-routes" {
       path: "/trips/";
       page: true;
       $component: FileRouteLazyRef<Pick<typeof import("./src/routes/trips/index"), Extract<"default", keyof typeof import("./src/routes/trips/index")>>>;
+      $$route?: undefined;
+    },
+    {
+      path: "/trips/shared/:slug";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/trips/shared/[slug]"), Extract<"default", keyof typeof import("./src/routes/trips/shared/[slug]")>>>;
       $$route?: undefined;
     },
     {
@@ -217,10 +247,18 @@ declare module "virtual:file-routes" {
       children?: undefined;
     },
     {
+      path: "/messages/";
+      id: "/messages/";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/messages/index"), Extract<"MessagesPanel" | "default", keyof typeof import("./src/routes/messages/index")>>>;
+      $$route?: undefined;
+      children?: undefined;
+    },
+    {
       path: "/dashboard/";
       id: "/dashboard/";
       page: true;
-      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/dashboard/index"), Extract<"default", keyof typeof import("./src/routes/dashboard/index")>>>;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/dashboard/index"), Extract<"HostDashboardView" | "default", keyof typeof import("./src/routes/dashboard/index")>>>;
       $$route?: undefined;
       children?: undefined;
     },
@@ -257,10 +295,42 @@ declare module "virtual:file-routes" {
       children?: undefined;
     },
     {
+      path: "/dashboard/calendar";
+      id: "/dashboard/calendar";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/dashboard/calendar"), Extract<"default", keyof typeof import("./src/routes/dashboard/calendar")>>>;
+      $$route?: undefined;
+      children?: undefined;
+    },
+    {
+      path: "/trips/shared/:slug";
+      id: "/trips/shared/:slug";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/trips/shared/[slug]"), Extract<"default", keyof typeof import("./src/routes/trips/shared/[slug]")>>>;
+      $$route?: undefined;
+      children?: undefined;
+    },
+    {
+      path: "/properties/edit/:id";
+      id: "/properties/edit/:id";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/properties/edit/[id]"), Extract<"default", keyof typeof import("./src/routes/properties/edit/[id]")>>>;
+      $$route?: undefined;
+      children?: undefined;
+    },
+    {
       path: "/account/subscription";
       id: "/account/subscription";
       page: true;
       $component: FileRouteLazyRef<Pick<typeof import("./src/routes/account/subscription"), Extract<"default", keyof typeof import("./src/routes/account/subscription")>>>;
+      $$route?: undefined;
+      children?: undefined;
+    },
+    {
+      path: "/dashboard/financials";
+      id: "/dashboard/financials";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/dashboard/financials"), Extract<"default", keyof typeof import("./src/routes/dashboard/financials")>>>;
       $$route?: undefined;
       children?: undefined;
     }

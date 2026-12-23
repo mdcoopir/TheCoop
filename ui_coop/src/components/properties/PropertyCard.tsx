@@ -1,9 +1,14 @@
 import { Show } from "solid-js";
-import { MapPin, Users, BedDouble, Bath } from "@lucide/solid";
+import { MapPin, Users, BedDouble, Bath, ExternalLink, Star } from "@lucide/solid";
+
+export type ListingSource = "VMP" | "VRBO" | "AIRBNB";
 
 export interface PropertySummary {
   id: string;
+  source?: ListingSource;
+  externalUrl?: string | null;
   title: string;
+  description?: string | null;
   propertyType: string;
   city: string;
   stateProvince: string;
@@ -16,16 +21,34 @@ export interface PropertySummary {
   amenities: string[];
   distanceMiles: number | null;
   coverPhotoUrl: string | null;
+  photos?: string[];
+  isFeatured?: boolean;
+  featuredUntil?: string | null;
 }
 
-export default function PropertyCard(props: { property: PropertySummary }) {
+export function getSourceLabel(source?: ListingSource): string {
+  if (source === "VRBO") return "Vrbo";
+  if (source === "AIRBNB") return "Airbnb";
+  return "VMP";
+}
+
+export default function PropertyCard(props: {
+  property: PropertySummary;
+  onSelectExternal?: (property: PropertySummary) => void;
+}) {
+  const source = () => props.property.source ?? "VMP";
+  const isExternal = () => source() !== "VMP";
+  const isFeatured = () => Boolean(props.property.isFeatured) && !isExternal();
   const nightlyDollars = () => Math.round(props.property.baseNightlyRateCents / 100);
 
-  return (
-    <a
-      href={`/properties/${props.property.id}`}
-      class="card bg-base-100 border border-base-300 shadow-sm hover:shadow-md transition overflow-hidden group"
-    >
+  const sourceBadgeClass = () => {
+    if (source() === "VRBO") return "badge-info";
+    if (source() === "AIRBNB") return "badge-secondary";
+    return "badge-neutral";
+  };
+
+  const cardInner = () => (
+    <>
       <figure class="relative h-52 bg-base-200 overflow-hidden">
         <Show
           when={props.property.coverPhotoUrl}
@@ -43,8 +66,18 @@ export default function PropertyCard(props: { property: PropertySummary }) {
             />
           )}
         </Show>
-        <span class="badge badge-neutral badge-sm absolute top-3 left-3 capitalize">
-          {props.property.propertyType.replace("_", " ")}
+        <div class="absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
+          <Show when={isFeatured()}>
+            <span class="badge badge-warning badge-sm font-semibold shadow gap-1">
+              <Star class="w-3 h-3 fill-current" /> Featured
+            </span>
+          </Show>
+          <span class="badge badge-primary badge-sm capitalize shadow">
+            {props.property.propertyType.replace("_", " ")}
+          </span>
+        </div>
+        <span class={`badge ${sourceBadgeClass()} badge-sm absolute top-3 right-3 font-semibold shadow`}>
+          {getSourceLabel(source())}
         </span>
         <Show when={props.property.distanceMiles !== null}>
           <span class="badge badge-base-100 badge-sm absolute bottom-3 right-3 shadow">
@@ -77,12 +110,50 @@ export default function PropertyCard(props: { property: PropertySummary }) {
 
         <div class="pt-2 border-t border-base-200 flex items-baseline justify-between">
           <div>
-            <span class="font-bold text-lg">${nightlyDollars()}</span>
-            <span class="text-xs opacity-70"> / night</span>
+            <Show
+              when={props.property.baseNightlyRateCents > 0}
+              fallback={<span class="text-xs font-medium opacity-75">View live rate</span>}
+            >
+              <span class="font-bold text-lg">${nightlyDollars()}</span>
+              <span class="text-xs opacity-70"> / night</span>
+            </Show>
           </div>
-          <span class="text-xs text-primary font-medium">View dates →</span>
+          <Show
+            when={isExternal()}
+            fallback={<span class="text-xs text-primary font-medium">View dates →</span>}
+          >
+            <span class="text-xs text-primary font-medium inline-flex items-center gap-1">
+              Preview {getSourceLabel(source())} <ExternalLink class="w-3 h-3" />
+            </span>
+          </Show>
         </div>
       </div>
-    </a>
+    </>
+  );
+
+  const cardClass = () =>
+    `vacation-property-card card bg-base-100 border ${
+      isFeatured()
+        ? "border-amber-400/80 ring-1 ring-amber-400/40"
+        : "border-base-300"
+    } shadow-sm hover:shadow-md transition overflow-hidden group text-left w-full cursor-pointer`;
+
+  return (
+    <Show
+      when={isExternal()}
+      fallback={
+        <a href={`/properties/${props.property.id}`} class={cardClass()}>
+          {cardInner()}
+        </a>
+      }
+    >
+      <button
+        type="button"
+        class={cardClass()}
+        onClick={() => props.onSelectExternal?.(props.property)}
+      >
+        {cardInner()}
+      </button>
+    </Show>
   );
 }

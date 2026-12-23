@@ -1,6 +1,7 @@
 import { Type, type FunctionDeclaration } from "@google/genai";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
+import { parseDestinationInput } from "./search-federation.js";
 import {
   properties,
   propertyCalendarBlocks,
@@ -9,6 +10,7 @@ import {
   users,
 } from "../db/schema.js";
 import { searchKnowledgeBase } from "../lib/vertex.js";
+import { evaluateUserMemberships } from "./memberships.service.js";
 
 type DbUser = typeof users.$inferSelect;
 
@@ -45,11 +47,11 @@ const searchPropertiesDecl: FunctionDeclaration = {
 const blockPropertyDatesDecl: FunctionDeclaration = {
   name: "block_property_dates",
   description:
-    "Block off dates on a landlord's property calendar for personal use or maintenance.",
+    "Block off dates on a host's property calendar for personal use or maintenance.",
   parameters: {
     type: Type.OBJECT,
     properties: {
-      propertyId: { type: Type.STRING, description: "UUID of the landlord's property" },
+      propertyId: { type: Type.STRING, description: "UUID of the host's property" },
       startDate: { type: Type.STRING, description: "Inclusive start date (YYYY-MM-DD)" },
       endDate: { type: Type.STRING, description: "Exclusive checkout/end date (YYYY-MM-DD)" },
       reason: {
@@ -63,9 +65,9 @@ const blockPropertyDatesDecl: FunctionDeclaration = {
   },
 };
 
-const getLandlordOverviewDecl: FunctionDeclaration = {
-  name: "get_landlord_overview",
-  description: "List the current landlord's properties and active ad campaign performance.",
+const getHostOverviewDecl: FunctionDeclaration = {
+  name: "get_host_overview",
+  description: "List the current host's properties and active ad campaign performance.",
   parameters: {
     type: Type.OBJECT,
     properties: {},
@@ -73,13 +75,18 @@ const getLandlordOverviewDecl: FunctionDeclaration = {
 };
 
 /**
- * Returns only the tools permitted for the logged-in user's role
+ * Returns only the tools permitted for the logged-in user's role & Plus memberships.
+ * Host AI tools (property overview, calendar blocking) require Host Plus (or ADMIN).
  */
 export function getToolsForUser(user: DbUser): FunctionDeclaration[] {
   const baseTools = [searchHelpDocsDecl, searchPropertiesDecl];
+  const memberships = evaluateUserMemberships(user);
 
-  if (user.role === "LANDLORD" || user.role === "BOTH" || user.role === "ADMIN") {
-    return [...baseTools, getLandlordOverviewDecl, blockPropertyDatesDecl];
+  if (
+    (user.role === "HOST" || user.role === "BOTH" || user.role === "ADMIN") &&
+    (memberships.hasHostPlus || user.role === "ADMIN")
+  ) {
+    return [...baseTools, getHostOverviewDecl, blockPropertyDatesDecl];
   }
 
   return baseTools;
@@ -113,6 +120,15 @@ export async function executeAiTool(
       const maxCents = args.maxNightlyRateDollars
         ? Math.round(args.maxNightlyRateDollars * 100)
         : 10_000_000;
+      const parsed = parseDestinationInput(args.city);
+      const stateClause =
+        parsed.stateVariants && parsed.stateVariants.length > 0
+          ? or(
+              ...parsed.stateVariants.map(
+                (variant) => sql`LOWER(${properties.stateProvince}) = ${variant}`
+              )
+            )
+          : undefined;
 
       const results = await db
         .select({
@@ -126,7 +142,8 @@ export async function executeAiTool(
         .where(
           and(
             eq(properties.status, "ACTIVE"),
-            sql`LOWER(${properties.city}) = LOWER(${args.city})`,
+            parsed.city ? sql`LOWER(${properties.city}) = LOWER(${parsed.city})` : undefined,
+            stateClause,
             args.guests ? sql`${properties.maxGuests} >= ${args.guests}` : undefined,
             sql`${properties.baseNightlyRateCents} <= ${maxCents}`
           )
@@ -136,11 +153,11 @@ export async function executeAiTool(
       return { listings: results };
     }
 
-    case "get_landlord_overview": {
+    case "get_host_overview": {
       const myProperties = await db
         .select({ id: properties.id, title: properties.title, status: properties.status })
         .from(properties)
-        .where(eq(properties.landlordId, user.id));
+        .where(eq(properties.hostId, user.id));
 
       const myAds = await db
         .select({
@@ -158,11 +175,11 @@ export async function executeAiTool(
     }
 
     case "block_property_dates": {
-      // Ownership check: verify the property belongs to this landlord
+      // Ownership check: verify the property belongs to this host
       const [owned] = await db
         .select({ id: properties.id, title: properties.title })
         .from(properties)
-        .where(and(eq(properties.id, args.propertyId), eq(properties.landlordId, user.id)))
+        .where(and(eq(properties.id, args.propertyId), eq(properties.hostId, user.id)))
         .limit(1);
 
       if (!owned) {
@@ -174,7 +191,7 @@ export async function executeAiTool(
         propertyId: owned.id,
         blockedDates: halfOpenRange,
         reason: args.reason,
-        notes: args.notes ?? "Blocked via Coop AI Assistant",
+        notes: args.notes ?? "Blocked via Vacation Marketplace AI Assistant",
       });
 
       return {

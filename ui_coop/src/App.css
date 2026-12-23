@@ -1,4 +1,382 @@
 @import "tailwindcss";
 @plugin "daisyui" {
-  themes: light --default, dark --prefersdark, corporate;
+  themes: vacation --default, dark --prefersdark, corporate;
+}
+
+@plugin "daisyui/theme" {
+  name: "vacation";
+  default: true;
+  prefersdark: false;
+  color-scheme: "light";
+  --color-base-100: oklch(99% 0.008 95);
+  --color-base-200: oklch(96.5% 0.018 205);
+  --color-base-300: oklch(91.5% 0.035 205);
+  --color-base-content: oklch(27% 0.035 235);
+  --color-primary: oklch(58% 0.15 205);
+  --color-primary-content: oklch(99% 0.01 205);
+  --color-secondary: oklch(68% 0.13 168);
+  --color-secondary-content: oklch(20% 0.03 168);
+  --color-accent: oklch(70% 0.18 40);
+  --color-accent-content: oklch(24% 0.05 40);
+  --color-neutral: oklch(34% 0.055 235);
+  --color-neutral-content: oklch(98% 0.008 235);
+  --color-info: oklch(66% 0.16 245);
+  --color-info-content: oklch(20% 0.04 245);
+  --color-success: oklch(66% 0.16 150);
+  --color-success-content: oklch(18% 0.04 150);
+  --color-warning: oklch(82% 0.15 82);
+  --color-warning-content: oklch(28% 0.06 82);
+  --color-error: oklch(64% 0.19 25);
+  --color-error-content: oklch(99% 0.01 25);
+  --radius-selector: 0.75rem;
+  --radius-field: 0.65rem;
+  --radius-box: 1rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 1;
+  --noise: 0;
+}
+
+:root {
+  --vacation-ocean: oklch(58% 0.15 205);
+  --vacation-seafoam: oklch(68% 0.13 168);
+  --vacation-coral: oklch(70% 0.18 40);
+  --vacation-sunset: oklch(82% 0.15 82);
+}
+
+body {
+  background:
+    radial-gradient(circle at 8% 12%, oklch(70% 0.13 168 / 0.12), transparent 22rem),
+    radial-gradient(circle at 92% 22%, oklch(70% 0.18 40 / 0.10), transparent 20rem),
+    oklch(99% 0.008 95);
+  background-attachment: fixed;
+}
+
+.navbar {
+  background: oklch(99% 0.008 95 / 0.92);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 1px 0 oklch(91.5% 0.035 205);
+}
+
+.navbar-start .btn-ghost:first-child {
+  color: var(--vacation-ocean);
+}
+
+.btn-primary {
+  box-shadow: 0 5px 16px oklch(58% 0.15 205 / 0.18);
+}
+
+.btn-primary:hover {
+  filter: saturate(1.08) brightness(1.04);
+  transform: translateY(-1px);
+}
+
+.card {
+  border-color: oklch(91.5% 0.035 205);
+}
+
+.card.bg-base-100 {
+  background-image: linear-gradient(
+    145deg,
+    oklch(100% 0 0 / 0.35),
+    oklch(96.5% 0.018 205 / 0.18)
+  );
+}
+
+.badge-primary.badge-outline,
+.badge-secondary {
+  border-color: oklch(68% 0.13 168);
+}
+
+.input:focus,
+.textarea:focus,
+.select:focus {
+  border-color: var(--vacation-ocean);
+  outline-color: oklch(58% 0.15 205 / 0.18);
+}
+
+.vacation-heading {
+  background: linear-gradient(100deg, oklch(27% 0.035 235), oklch(58% 0.15 205) 72%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+.vacation-feature-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.vacation-feature-card:hover {
+  transform: translateY(-3px);
+  border-color: oklch(68% 0.13 168);
+  box-shadow: 0 16px 32px oklch(58% 0.15 205 / 0.10);
+}
+
+.vacation-feature-card:nth-child(1) {
+  border-top: 3px solid oklch(58% 0.15 205);
+}
+
+.vacation-feature-card:nth-child(2) {
+  border-top: 3px solid oklch(68% 0.13 168);
+}
+
+.vacation-feature-card:nth-child(3) {
+  border-top: 3px solid oklch(70% 0.18 40);
+}
+
+.card:has(.vacation-property-accent) {
+  border-top: 3px solid oklch(68% 0.13 168);
+}
+
+.group:hover.card {
+  border-color: oklch(68% 0.13 168);
+  box-shadow: 0 14px 30px oklch(58% 0.15 205 / 0.12);
+}
+
+.vacation-property-card figure::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, oklch(58% 0.15 205 / 0.04), transparent 45%, oklch(34% 0.055 235 / 0.10));
+}
+
+.vacation-property-card:hover figure img {
+  filter: saturate(1.08) contrast(1.02);
+}
+
+.rich-text,
+.rich-text-editor {
+  text-align: left;
+}
+
+.rich-text-editor p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  opacity: 0.45;
+  pointer-events: none;
+  float: left;
+  height: 0;
+}
+
+.rich-text h2,
+.rich-text-editor h2 {
+  font-size: 1.35rem;
+  line-height: 1.85rem;
+  font-weight: 700;
+  margin: 1rem 0 0.5rem;
+}
+
+.rich-text h3,
+.rich-text-editor h3 {
+  font-size: 1.1rem;
+  line-height: 1.5rem;
+  font-weight: 700;
+  margin: 0.9rem 0 0.45rem;
+}
+
+.rich-text p,
+.rich-text-editor p {
+  margin: 0.4rem 0;
+  line-height: 1.7;
+}
+
+.rich-text ul,
+.rich-text-editor ul {
+  list-style: disc;
+  margin: 0.5rem 0;
+  padding-left: 1.5rem;
+}
+
+.rich-text ol,
+.rich-text-editor ol {
+  list-style: decimal;
+  margin: 0.5rem 0;
+  padding-left: 1.5rem;
+}
+
+.rich-text blockquote,
+.rich-text-editor blockquote {
+  border-left: 3px solid oklch(var(--bc) / 0.25);
+  margin: 0.5rem 0;
+  padding-left: 0.75rem;
+}
+
+.rich-text a,
+.rich-text-editor a {
+  color: oklch(var(--p));
+  text-decoration: underline;
+}
+
+.rich-text-editor mark {
+  border-radius: 0.15rem;
+  background-color: #fde68a;
+  padding: 0 0.1rem;
+}
+
+.rich-text-editor > :first-child {
+  margin-top: 0;
+}
+
+.rich-text-editor > :last-child {
+  margin-bottom: 0;
+}
+
+@keyframes celebrationGradientShift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes celebrationSheen {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  100% {
+    transform: translateX(340%) skewX(-22deg);
+  }
+}
+
+@keyframes celebrationConfettiFall {
+  0% {
+    transform: translate3d(0, -18px, 0) rotate(0deg) scale(0.85);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.95;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(18px, 68px, 0) rotate(320deg) scale(1.05);
+    opacity: 0;
+  }
+}
+
+@keyframes celebrationBurst {
+  0%,
+  100% {
+    transform: scale(0.75);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.35);
+    opacity: 0.95;
+  }
+}
+
+@keyframes celebrationPop {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  20% {
+    transform: rotate(-16deg) scale(1.2);
+  }
+  40% {
+    transform: rotate(12deg) scale(1.12);
+  }
+  60% {
+    transform: rotate(-8deg) scale(1.15);
+  }
+  80% {
+    transform: rotate(4deg) scale(1.04);
+  }
+}
+
+@keyframes celebrationBadgeGlow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 196, 81, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 14px 3px rgba(245, 196, 81, 0.75);
+  }
+}
+
+.system-banner-celebration {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(
+    105deg,
+    #1e1160 0%,
+    #6d107a 26%,
+    #9c1458 50%,
+    #193b78 76%,
+    #4e1278 100%
+  );
+  background-size: 280% 280%;
+  animation: celebrationGradientShift 7s ease-in-out infinite;
+  color: #ffffff;
+  border-color: #f5c451;
+  box-shadow: 0 4px 20px rgba(156, 20, 88, 0.28);
+}
+
+.system-banner-celebration::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 30%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 224, 130, 0.32) 50%,
+    transparent 100%
+  );
+  animation: celebrationSheen 3.8s ease-in-out infinite;
+}
+
+.celebration-icon-pop {
+  animation: celebrationPop 1.9s ease-in-out infinite;
+}
+
+.celebration-icon-pop-mirror {
+  animation: celebrationPop 1.9s ease-in-out infinite 0.35s;
+}
+
+.celebration-badge-glow {
+  animation: celebrationBadgeGlow 2.2s ease-in-out infinite;
+}
+
+.celebration-confetti-piece {
+  position: absolute;
+  top: 0;
+  pointer-events: none;
+  user-select: none;
+  animation: celebrationConfettiFall 3.2s linear infinite;
+}
+
+.celebration-ribbon {
+  width: 6px;
+  height: 14px;
+  border-radius: 2px;
+}
+
+.celebration-burst {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  animation: celebrationBurst 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .system-banner-celebration,
+  .system-banner-celebration::before,
+  .celebration-icon-pop,
+  .celebration-icon-pop-mirror,
+  .celebration-badge-glow,
+  .celebration-confetti-piece,
+  .celebration-burst {
+    animation: none !important;
+  }
 }

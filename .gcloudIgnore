@@ -4,6 +4,9 @@ node_modules/
 api_coop/node_modules/
 ui_coop/node_modules/
 api_coop/dist/
+ui_coop/dist/
+ui_coop/playwright-report/
+ui_coop/test-results/
 ui_coop/.output/
 ui_coop/.vinxi/
 .env

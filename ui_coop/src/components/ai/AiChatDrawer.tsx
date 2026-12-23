@@ -1,6 +1,8 @@
+import { getApiBaseUrl } from "~/lib/api-config";
 import { For, Show, createEffect, createSignal } from "solid-js";
 import { Bot, Send, Check, X, Sparkles } from "@lucide/solid";
 import { useAuth } from "~/lib/auth-context";
+import { AnchoredPlusCallout } from "~/components/membership/AnchoredHostPlusCallout";
 
 interface PendingAction {
   messageId: string;
@@ -14,6 +16,7 @@ interface ChatMessage {
   role: "USER" | "ASSISTANT";
   content: string;
   pendingAction?: PendingAction;
+  requiresUpgrade?: boolean;
 }
 
 export default function AiChatDrawer() {
@@ -25,7 +28,7 @@ export default function AiChatDrawer() {
       id: "welcome",
       role: "ASSISTANT",
       content:
-        "Hi! I'm The Coop AI Assistant. Ask me about booking rules, verification, or ask me to search properties and manage your listing calendar.",
+        "Hi! I'm the Vacation Marketplace AI Assistant. Ask me about booking rules, verification, or ask me to search properties and manage your listing calendar.",
     },
   ]);
   const [input, setInput] = createSignal("");
@@ -85,6 +88,28 @@ export default function AiChatDrawer() {
       return;
     }
 
+    const currentUser = user()!;
+    const hasAiAccess =
+      typeof currentUser.hasAnyPlus === "boolean"
+        ? currentUser.hasAnyPlus
+        : currentUser.tier === "PREMIUM";
+
+    if (!hasAiAccess) {
+      setMessages((prev) => [
+        ...prev,
+        { id: crypto.randomUUID(), role: "USER", content: text },
+        {
+          id: crypto.randomUUID(),
+          role: "ASSISTANT",
+          content:
+            "AI Assistant is included with Guest Plus (20% off booking service fees, 10% off ads, & Guest AI tools) and Host Plus (10% off Listing Boost, 10% off ads, & Host AI tools). Upgrade to unlock AI assistance!",
+          requiresUpgrade: true,
+        },
+      ]);
+      setInput("");
+      return;
+    }
+
     const assistantMsgId = crypto.randomUUID();
     setMessages((prev) => [
       ...prev,
@@ -96,7 +121,7 @@ export default function AiChatDrawer() {
 
     try {
       const token = await getIdToken();
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/ai/chat/stream`, {
+      const response = await fetch(`${getApiBaseUrl()}/api/ai/chat/stream`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -107,6 +132,29 @@ export default function AiChatDrawer() {
           message: text,
         }),
       });
+
+      if (response.status === 403) {
+        const errPayload = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+        };
+        if (errPayload.code === "PLUS_MEMBERSHIP_REQUIRED") {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMsgId
+                ? {
+                    ...m,
+                    content:
+                      errPayload.error ||
+                      "AI Assistant requires a Guest Plus or Host Plus membership. Upgrade to unlock AI assistance across Vacation Marketplace.",
+                    requiresUpgrade: true,
+                  }
+                : m
+            )
+          );
+          return;
+        }
+      }
 
       if (!response.ok || !response.body) {
         throw new Error("Failed to connect to AI assistant stream");
@@ -172,7 +220,7 @@ export default function AiChatDrawer() {
   ) => {
     try {
       const token = await getIdToken();
-      const res = await fetch(`${import.meta.env.VITE_API_URL}/api/ai/chat/confirm`, {
+      const res = await fetch(`${getApiBaseUrl()}/api/ai/chat/confirm`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -225,7 +273,7 @@ export default function AiChatDrawer() {
                 <Sparkles class="w-4 h-4" />
               </div>
               <div>
-                <h2 class="font-bold text-base leading-tight">Coop AI Assistant</h2>
+                <h2 class="font-bold text-base leading-tight">Vacation Marketplace AI Assistant</h2>
                 <span class="text-[11px] opacity-60">Powered by Vertex AI</span>
               </div>
             </div>
@@ -266,6 +314,19 @@ export default function AiChatDrawer() {
                       fallback={<span class="loading loading-dots loading-xs" />}
                     >
                       {msg.content}
+                    </Show>
+
+                    {/* Plus Membership Upgrade Callout */}
+                    <Show when={msg.requiresUpgrade}>
+                      <div class="mt-2 text-base-content">
+                        <AnchoredPlusCallout
+                          plan="BOTH"
+                          featureName="AI Assistant"
+                          headline="Unlock Vacation Marketplace AI Assistant"
+                          detail="Subscribe to Guest Plus or Host Plus to chat with the AI Assistant and unlock AI trip & host tools."
+                          pointerAlign="left"
+                        />
+                      </div>
                     </Show>
 
                     {/* Human-in-the-Loop Tool Confirmation Widget */}

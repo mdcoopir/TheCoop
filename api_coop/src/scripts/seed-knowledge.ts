@@ -12,27 +12,33 @@ interface SeedDoc {
 const INITIAL_DOCS: SeedDoc[] = [
   {
     category: "VERIFICATION",
-    title: "How to Verify Your Email and Phone Number",
+    title: "Profile & ID Verification",
     content:
-      "To book a stay, publish a rental property, or purchase an ad campaign on The Coop, both your email address and phone number must be verified. Go to Account > Verification, click 'Send Verification Email' to confirm your inbox link, and enter your mobile number to receive a 6-digit SMS one-time passcode (OTP).",
+      "Use Profile & ID Verification to update your name, email address, phone number, address, and how you plan to use Vacation Marketplace. Both your email address and mobile phone number must be verified before booking stays, publishing a rental property, or purchasing an ad campaign.",
   },
   {
-    category: "LANDLORD_GUIDE",
-    title: "Setting Up Landlord Payouts and Publishing a Listing",
+    category: "HOST_GUIDE",
+    title: "Setting Up Host Payouts and Publishing a Listing",
     content:
-      "Before changing a property status from DRAFT to ACTIVE, landlords must connect a payout account via Stripe Connect in Dashboard > Payout Setup. Once identity and bank details are verified by Stripe, you can publish your listing, set nightly rates, cleaning fees, security deposits, and block personal dates on your calendar.",
+      "Before changing a property status from DRAFT to ACTIVE, hosts must connect a payout account via Stripe Connect in Dashboard > Payout Setup. Once identity and bank details are verified by Stripe, you can publish your listing, set nightly rates, cleaning fees, security deposits, and block personal dates on your calendar.",
   },
   {
     category: "BOOKING_POLICIES",
     title: "How Booking Holds, Double-Booking Protection, and Payments Work",
     content:
-      "When you select check-in and check-out dates and proceed to checkout, The Coop places a temporary hold on those dates while you complete payment via Stripe. Check-in starts on the first date and check-out occurs on the final date, allowing same-day turnovers without overlap. If payment is not completed, the hold is automatically released.",
+      "When you select check-in and check-out dates and proceed to checkout, Vacation Marketplace places a temporary calendar hold while you complete payment via Stripe. After payment succeeds, the guest charge is held by the platform until one day after the scheduled check-in date, when the host payout is released to the host's Stripe Connect account. The host amount excludes the Vacation Marketplace service fee.",
+  },
+  {
+    category: "BOOKING_POLICIES",
+    title: "Cancellation Policies",
+    content:
+      "Hosts choose a Flexible, Moderate, or Strict cancellation policy for each listing. Current refund windows and percentages are configured by administrators and shown on the property listing. Booking cancellation terms are snapshotted when a reservation is created. The platform does not collect security deposits; any deposit collected separately must be returned in full.",
   },
   {
     category: "MONETIZATION",
     title: "Ad-Free Premium Accounts and Self-Serve Advertising",
     content:
-      "Free accounts display promoted user listings and 3rd-party advertisements on the home page, search results, and listing sidebars. Upgrading to a Premium Account in Account > Subscription removes all advertisements across the entire platform. Verified users and landlords can also purchase promoted ad campaigns in Dashboard > Ads for the Home Hero, Search Top, or Listing Sidebar placements.",
+      "Free accounts display promoted user listings and 3rd-party advertisements on the home page, search results, and listing sidebars. Upgrading to a Premium Account in Account > Subscription removes all advertisements across the entire platform. Verified users and hosts can also purchase promoted ad campaigns in Dashboard > Ads for the Home Hero, Search Top, or Listing Sidebar placements.",
   },
 ];
 

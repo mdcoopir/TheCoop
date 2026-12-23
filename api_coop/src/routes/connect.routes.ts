@@ -1,6 +1,7 @@
 import { Router, type Response } from "express";
 import { eq } from "drizzle-orm";
 import { stripe } from "../lib/stripe.js";
+import { isFakeTestPayoutAccount } from "../lib/test-payouts.js";
 import { env } from "../config/env.js";
 import { db } from "../db/index.js";
 import { users } from "../db/schema.js";
@@ -71,7 +72,7 @@ router.post(
 
 /**
  * GET /api/connect/status
- * Checks whether the landlord's Stripe Connect account can receive payouts
+ * Checks whether the host's Stripe Connect account can receive payouts
  */
 router.get(
   "/status",
@@ -86,6 +87,15 @@ router.get(
           connected: false,
           chargesEnabled: false,
           payoutsEnabled: false,
+        });
+      }
+
+      if (isFakeTestPayoutAccount(user.stripeConnectAccountId)) {
+        return res.status(200).json({
+          connected: true,
+          chargesEnabled: true,
+          payoutsEnabled: true,
+          detailsSubmitted: true,
         });
       }
 

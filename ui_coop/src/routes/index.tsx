@@ -1,3 +1,4 @@
+import { getApiBaseUrl } from "~/lib/api-config";
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { useNavigate, query } from "@solidjs/router";
 import { Title, Meta } from "@solidjs/meta";
@@ -12,12 +13,15 @@ import {
   MapPin,
   Star,
 } from "@lucide/solid";
+import VacationExperienceCarousel from "~/components/experiences/VacationExperienceCarousel";
 import AdSlot from "~/components/ads/AdSlot";
 import PropertyCard, { type PropertySummary } from "~/components/properties/PropertyCard";
 import { useAuth } from "~/lib/auth-context";
 
 const fetchFeaturedListings = query(async (): Promise<PropertySummary[]> => {
-  const res = await fetch(`${import.meta.env.VITE_API_URL}/api/properties/search?limit=8`);
+  const res = await fetch(
+    `${getApiBaseUrl()}/api/properties/search?limit=8&includeExternal=false`
+  );
   if (!res.ok) return [];
   const data = (await res.json()) as { results?: PropertySummary[] };
   return data.results ?? [];
@@ -54,7 +58,7 @@ export default function HomePage() {
 
   return (
     <main class="pb-16">
-      <Title>The Coop | Verified Short-Term Rentals & Direct Host Stays</Title>
+      <Title>Vacation Marketplace | Verified Short-Term Rentals & Direct Host Stays</Title>
       <Meta
         name="description"
         content="Discover verified short-term vacation rentals, cabins, and homes with instant calendar locking, secure Stripe checkout, and 24/7 AI trip assistance."
@@ -63,7 +67,7 @@ export default function HomePage() {
       {/* =================================================================== */}
       {/* 1. HERO SECTION & DESTINATION SEARCH BAR                            */}
       {/* =================================================================== */}
-      <section class="relative isolate overflow-hidden border-b border-base-300 bg-base-200">
+      <section class="relative isolate overflow-hidden border-b border-base-300 bg-[linear-gradient(135deg,oklch(96.5%_0.018_205),oklch(98%_0.012_95)_55%,oklch(95%_0.055_168))]">
         <div
           aria-hidden="true"
           class="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-primary/10 blur-3xl"
@@ -74,7 +78,7 @@ export default function HomePage() {
               <span class="badge badge-primary badge-outline font-medium">
                 Verified Hosts & Instant Calendar Locks
               </span>
-              <h1 class="text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl lg:text-6xl">
+              <h1 class="vacation-heading text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl lg:text-6xl">
                 Find your next stay, backed by real-time availability.
               </h1>
               <p class="max-w-xl text-base leading-relaxed opacity-75 sm:text-lg">
@@ -104,13 +108,28 @@ export default function HomePage() {
                   class="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/10"
                 />
                 <div class="absolute bottom-6 right-6 text-right text-white sm:bottom-8 sm:right-8">
-                  <p class="mb-2 inline-flex items-center justify-end gap-1.5 text-sm font-medium">
-                    <MapPin class="h-4 w-4" /> Arizona & beyond
-                  </p>
-                  <p class="max-w-xs text-2xl font-bold leading-tight sm:text-3xl">
-                    A little more for a little less.
-                  </p>
+                  <div class="group relative inline-block">
+                    <p
+                      tabindex="0"
+                      aria-describedby="hero-slogan-description"
+                      class="max-w-xs cursor-help text-2xl font-bold leading-tight outline-none focus-visible:underline sm:text-3xl"
+                    >
+                      Better vacations. Lower fees.
+                    </p>
+                    <span
+                      aria-hidden="true"
+                      class="pointer-events-none absolute bottom-full right-0 z-20 mb-2 hidden w-64 rounded-lg border border-base-300 bg-base-100 px-3 py-2 text-left text-xs font-medium leading-relaxed text-base-content shadow-lg group-hover:block group-focus-within:block"
+                    >
+                      We charge Hosts less so they can charge you less—and put more into your stay.
+                    </span>
+                    <span id="hero-slogan-description" class="sr-only">
+                      We charge Hosts less so they can charge you less—and put more into your stay.
+                    </span>
+                  </div>
                 </div>
+                <p class="absolute bottom-28 right-6 z-20 inline-flex items-center gap-1.5 text-sm font-medium text-white drop-shadow-lg sm:right-8">
+                  <MapPin class="h-4 w-4" /> Coast to Coast
+                </p>
               </div>
 
               <div
@@ -126,7 +145,7 @@ export default function HomePage() {
               </div>
 
               <div
-                class="card absolute -bottom-1 left-0 w-36 overflow-hidden border border-base-300 bg-base-100 p-2 shadow-xl sm:bottom-1 sm:left-1 sm:w-44"
+                class="card absolute bottom-12 left-0 z-10 w-52 overflow-hidden border border-base-300 bg-base-100 p-2 shadow-xl sm:left-1 sm:w-56"
               >
                 <img
                   src="https://images.unsplash.com/photo-1510798831971-661eb04b3739?auto=format&fit=crop&w=500&q=80"
@@ -160,7 +179,7 @@ export default function HomePage() {
                 </span>
                 <input
                   type="text"
-                  placeholder="City (e.g. Sedona, Scottsdale, Flagstaff)"
+                  placeholder="Address, City, State (e.g. Sedona, AZ)"
                   class="input input-bordered w-full"
                   value={city()}
                   onInput={(e) => setCity(e.currentTarget.value)}
@@ -217,9 +236,14 @@ export default function HomePage() {
 
       <div class="max-w-7xl mx-auto px-4 space-y-12 pt-6">
         {/* ================================================================= */}
-        {/* 2. TIER-AWARE HOME HERO AD SLOT (Suppressed for PREMIUM users)    */}
+        {/* 2. PERSONALIZED VACATION EXPERIENCES CAROUSEL                     */}
         {/* ================================================================= */}
-        <AdSlot placement="HOME_HERO" />
+        <VacationExperienceCarousel />
+
+        {/* ================================================================= */}
+        {/* 2B. SPONSORED ADS (USER-PAID AD MANAGER FIRST, THEN GOOGLE ADS)   */}
+        {/* ================================================================= */}
+        <AdSlot placement="HOME_HERO" maxAds={5} />
 
         {/* ================================================================= */}
         {/* 3. FEATURED LISTINGS GRID                                         */}
@@ -254,7 +278,7 @@ export default function HomePage() {
                   <div class="card bg-base-200 p-10 text-center space-y-3">
                     <h3 class="font-bold text-lg">No active listings published yet</h3>
                     <p class="text-sm opacity-75">
-                      Are you a property owner? Be the first to list your space on The Coop.
+                      Are you a property owner? Be the first to list your space on Vacation Marketplace.
                     </p>
                     <div>
                       <a href="/properties/new" class="btn btn-primary btn-sm">
@@ -275,10 +299,10 @@ export default function HomePage() {
         </section>
 
         {/* ================================================================= */}
-        {/* 4. WHY BOOK & HOST ON THE COOP                                    */}
+        {/* 4. WHY BOOK & HOST ON VACATION MARKET PLACE                       */}
         {/* ================================================================= */}
         <section class="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4">
-          <div class="card bg-base-100 border border-base-300 p-6 space-y-2">
+          <div class="vacation-feature-card card bg-base-100 border border-base-300 p-6 space-y-2">
             <div class="p-2.5 rounded-lg bg-primary/10 text-primary w-fit">
               <ShieldCheck class="w-5 h-5" />
             </div>
@@ -289,7 +313,7 @@ export default function HomePage() {
             </p>
           </div>
 
-          <div class="card bg-base-100 border border-base-300 p-6 space-y-2">
+          <div class="vacation-feature-card card bg-base-100 border border-base-300 p-6 space-y-2">
             <div class="p-2.5 rounded-lg bg-primary/10 text-primary w-fit">
               <CalendarCheck2 class="w-5 h-5" />
             </div>
@@ -300,13 +324,13 @@ export default function HomePage() {
             </p>
           </div>
 
-          <div class="card bg-base-100 border border-base-300 p-6 space-y-2">
+          <div class="vacation-feature-card card bg-base-100 border border-base-300 p-6 space-y-2">
             <div class="p-2.5 rounded-lg bg-primary/10 text-primary w-fit">
               <Sparkles class="w-5 h-5" />
             </div>
             <h3 class="font-bold text-base">24/7 AI Trip & Host Assistant</h3>
             <p class="text-sm opacity-75">
-              Search stays, check policies, or manage landlord calendar blocks conversationally in
+              Search stays, check policies, or manage host calendar blocks conversationally in
               real time.
             </p>
           </div>
@@ -316,7 +340,7 @@ export default function HomePage() {
         {/* 5. HOST & AD-FREE PREMIUM CALLOUT BANNERS                         */}
         {/* ================================================================= */}
         <section class="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div class="card bg-base-200 border border-base-300 p-6 flex flex-col justify-between space-y-4">
+          <div class="card bg-[linear-gradient(135deg,oklch(96.5%_0.018_205),oklch(94%_0.055_168))] border border-secondary/30 p-6 flex flex-col justify-between space-y-4">
             <div class="space-y-2">
               <span class="badge badge-neutral badge-sm gap-1">
                 <Building2 class="w-3 h-3" /> For Property Owners
@@ -334,21 +358,21 @@ export default function HomePage() {
             </div>
           </div>
 
-          <Show when={user()?.tier !== "PREMIUM"}>
-            <div class="card bg-primary/10 border border-primary/30 p-6 flex flex-col justify-between space-y-4">
+          <Show when={!user()?.hasAdFree}>
+            <div class="card bg-[linear-gradient(135deg,oklch(94%_0.06_82),oklch(95%_0.055_40))] border border-accent/30 p-6 flex flex-col justify-between space-y-4">
               <div class="space-y-2">
                 <span class="badge badge-primary badge-sm gap-1">
-                  <Crown class="w-3 h-3" /> Coop Premium
+                  <Crown class="w-3 h-3" /> Ad-Free Browsing
                 </span>
                 <h3 class="text-xl font-bold">Browse 100% ad-free across every device</h3>
                 <p class="text-sm opacity-80">
-                  Upgrade to a Premium membership to remove all promoted banners and 3rd-party
-                  advertisements platform-wide.
+                  Add our standalone Ad-Free Browsing subscription to remove all promoted banners
+                  and 3rd-party advertisements platform-wide.
                 </p>
               </div>
               <div>
-                <a href="/account/subscription" class="btn btn-primary btn-sm">
-                  Upgrade to Premium
+                <a href="/account/subscription?plan=ad_free" class="btn btn-primary btn-sm">
+                  Go Ad-Free
                 </a>
               </div>
             </div>

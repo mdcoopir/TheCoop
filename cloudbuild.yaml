@@ -1,25 +1,69 @@
 substitutions:
   _REGION: us-west4
+  _VERTEX_LOCATION: global
+  _VERTEX_EMBEDDING_LOCATION: us-central1
+  _GEMINI_CHAT_MODEL: gemini-3.5-flash
+  _GEMINI_EMBEDDING_MODEL: text-embedding-005
   _AR_REPO: the-coop
   _API_SERVICE: coop-api
   _WEB_SERVICE: coop-web
-  _CLOUD_SQL_INSTANCE: thecoop-516021:us-west4:coop-postgres
-  _GCS_MEDIA_BUCKET: coop-media-thecoop-516021
-  _CDN_BASE_URL: https://storage.googleapis.com/coop-media-thecoop-516021
-  _API_PUBLIC_URL: https://coop-api-5m7swp6zyq-wn.a.run.app
-  _WEB_PUBLIC_URL: https://coop-web-5m7swp6zyq-wn.a.run.app
+  _MAINTENANCE_JOB: coop-maintenance
+  _API_SERVICE_ACCOUNT: coop-api-sa
+  _WEB_SERVICE_ACCOUNT: coop-web-sa
+  _API_DB_POOL_MAX: "5"
+  # Set _APP_ENV=production for production builds (hard-disables mock search delays)
+  _APP_ENV: test
+  _VRBO_PROVIDER_MODE: mock
+  _AIRBNB_PROVIDER_MODE: mock
+  _CLOUD_SQL_INSTANCE: vmp-test-517517:us-west4:coop-postgres
+  _GCS_MEDIA_BUCKET: coop-media-vmp-test-517517
+  _CDN_BASE_URL: https://storage.googleapis.com/coop-media-vmp-test-517517
+  _API_PUBLIC_URL: https://coop-api-zajn2lqr4a-wn.a.run.app
+  _WEB_PUBLIC_URL: https://coop-web-1030984608933.us-west4.run.app
+  _FIREBASE_PROJECT_ID: thecoop-516021
   _VITE_FIREBASE_API_KEY: AIzaSyC-n6YxFX3BwpEddOanheeBHd7k5xIeZKE
   _VITE_FIREBASE_AUTH_DOMAIN: thecoop-516021.firebaseapp.com
-  _VITE_STRIPE_PUBLISHABLE_KEY: pk_test_51UhES5KHMEcQWTzW9QfkCUOT9iDPFmJg3OXHEN92xdVDkInO9N8zGth6SdDJt4yDYb8y3dw5LjsDQ6ZWzOpCfiid00CIsAGbPU
+  _VITE_STRIPE_PUBLISHABLE_KEY: pk_test_51UlxOhGduRvEwUlojVowr40wTFrPcM1Jl4CTaBuUDPgHF2ys5dXxX3viOcpZar00FaEV05jZSTlFsSkTcb7FusWO00McHV76Oi
+  _VITE_ADSENSE_CLIENT_ID: ca-pub-3815935123795852
+  _VITE_ADSENSE_SLOT_HOME_HERO: ""
+  _VITE_ADSENSE_SLOT_SEARCH_TOP: ""
+  _VITE_ADSENSE_SLOT_LISTING_SIDEBAR: ""
+  # Set _VITE_ADSENSE_TEST_MODE="false" for production builds
+  _VITE_ADSENSE_TEST_MODE: "true"
 
 steps:
   # -------------------------------------------------------------------------
-  # 1. BUILD & PUSH EXPRESS BACKEND IMAGE (./api_coop)
+  # 1. API TRACK (PARALLEL WITH WEB): CACHED DEPS -> TYPECHECK + TEST + BUILD
   # -------------------------------------------------------------------------
   - name: gcr.io/cloud-builders/docker
-    id: build-api
+    id: build-api-deps
+    waitFor: ['-']
+    env: ['DOCKER_BUILDKIT=1']
     args:
       - build
+      - --target=deps
+      - --build-arg=BUILDKIT_INLINE_CACHE=1
+      - --cache-from=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:deps-cache
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:deps-cache
+      - ./api_coop
+
+  - name: gcr.io/cloud-builders/docker
+    id: push-api-cache
+    waitFor: [build-api-deps]
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:deps-cache
+
+  - name: gcr.io/cloud-builders/docker
+    id: build-api
+    waitFor: [build-api-deps]
+    env: ['DOCKER_BUILDKIT=1']
+    args:
+      - build
+      - --build-arg=BUILDKIT_INLINE_CACHE=1
+      - --cache-from=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:deps-cache
+      - --cache-from=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:latest
       - -t
       - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:${BUILD_ID}
       - -t
@@ -29,23 +73,55 @@ steps:
   - name: gcr.io/cloud-builders/docker
     id: push-api
     waitFor: [build-api]
+    entrypoint: sh
     args:
-      - push
-      - --all-tags
-      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}
+      - -c
+      - |
+        docker push ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:${BUILD_ID} &&
+        docker push ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:latest
 
   # -------------------------------------------------------------------------
-  # 2. BUILD & PUSH SOLIDSTART SSR FRONTEND IMAGE (./ui_coop)
+  # 2. WEB TRACK (PARALLEL WITH API): CACHED DEPS -> BUILD SOLIDJS SPA (NGINX)
   # -------------------------------------------------------------------------
   - name: gcr.io/cloud-builders/docker
-    id: build-web
+    id: build-web-deps
+    waitFor: ['-']
+    env: ['DOCKER_BUILDKIT=1']
     args:
       - build
+      - --target=deps
+      - --build-arg=BUILDKIT_INLINE_CACHE=1
+      - --cache-from=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:deps-cache
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:deps-cache
+      - ./ui_coop
+
+  - name: gcr.io/cloud-builders/docker
+    id: push-web-cache
+    waitFor: [build-web-deps]
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:deps-cache
+
+  - name: gcr.io/cloud-builders/docker
+    id: build-web
+    waitFor: [build-web-deps]
+    env: ['DOCKER_BUILDKIT=1']
+    args:
+      - build
+      - --build-arg=BUILDKIT_INLINE_CACHE=1
+      - --cache-from=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:deps-cache
+      - --cache-from=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:latest
       - --build-arg=VITE_API_URL=${_API_PUBLIC_URL}
       - --build-arg=VITE_FIREBASE_API_KEY=${_VITE_FIREBASE_API_KEY}
       - --build-arg=VITE_FIREBASE_AUTH_DOMAIN=${_VITE_FIREBASE_AUTH_DOMAIN}
-      - --build-arg=VITE_FIREBASE_PROJECT_ID=${PROJECT_ID}
+      - --build-arg=VITE_FIREBASE_PROJECT_ID=${_FIREBASE_PROJECT_ID}
       - --build-arg=VITE_STRIPE_PUBLISHABLE_KEY=${_VITE_STRIPE_PUBLISHABLE_KEY}
+      - --build-arg=VITE_ADSENSE_CLIENT_ID=${_VITE_ADSENSE_CLIENT_ID}
+      - --build-arg=VITE_ADSENSE_SLOT_HOME_HERO=${_VITE_ADSENSE_SLOT_HOME_HERO}
+      - --build-arg=VITE_ADSENSE_SLOT_SEARCH_TOP=${_VITE_ADSENSE_SLOT_SEARCH_TOP}
+      - --build-arg=VITE_ADSENSE_SLOT_LISTING_SIDEBAR=${_VITE_ADSENSE_SLOT_LISTING_SIDEBAR}
+      - --build-arg=VITE_ADSENSE_TEST_MODE=${_VITE_ADSENSE_TEST_MODE}
       - -t
       - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:${BUILD_ID}
       - -t
@@ -55,15 +131,17 @@ steps:
   - name: gcr.io/cloud-builders/docker
     id: push-web
     waitFor: [build-web]
+    entrypoint: sh
     args:
-      - push
-      - --all-tags
-      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}
+      - -c
+      - |
+        docker push ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:${BUILD_ID} &&
+        docker push ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:latest
 
   # -------------------------------------------------------------------------
-  # 3. DEPLOY EXPRESS API TO CLOUD RUN (WITH CLOUD SQL & SECRET MANAGER)
+  # 3. DEPLOY EXPRESS API TO CLOUD RUN (SLIM CLOUD SDK IMAGE)
   # -------------------------------------------------------------------------
-  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     id: deploy-api
     waitFor: [push-api]
     entrypoint: gcloud
@@ -74,6 +152,7 @@ steps:
       - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:${BUILD_ID}
       - --region=${_REGION}
       - --platform=managed
+      - --service-account=${_API_SERVICE_ACCOUNT}@${PROJECT_ID}.iam.gserviceaccount.com
       - --allow-unauthenticated
       - --port=8080
       - --cpu=1
@@ -81,13 +160,38 @@ steps:
       - --min-instances=0
       - --max-instances=10
       - --add-cloudsql-instances=${_CLOUD_SQL_INSTANCE}
-      - --set-env-vars=NODE_ENV=production,GCP_PROJECT_ID=${PROJECT_ID},GCP_LOCATION=${_REGION},GCS_MEDIA_BUCKET=${_GCS_MEDIA_BUCKET},CDN_BASE_URL=${_CDN_BASE_URL},FRONTEND_URL=${_WEB_PUBLIC_URL},FRONTEND_ORI=${_WEB_PUBLIC_URL}
-      - --set-secrets=DATABASE_URL=coop-database-url:latest,STRIPE_SECRET_KEY=coop-stripe-secret-key:latest,STRIPE_WEBHOOK_SECRET=coop-stripe-webhook-secret:latest,STRIPE_PREMIUM_MONTHLY_PRICE_ID=coop-stripe-monthly-price:latest,STRIPE_PREMIUM_ANNUAL_PRICE_ID=coop-stripe-annual-price:latest
+      - --set-env-vars=NODE_ENV=production,APP_ENV=${_APP_ENV},GCP_PROJECT_ID=${PROJECT_ID},FIREBASE_PROJECT_ID=${_FIREBASE_PROJECT_ID},CLOUD_SQL_INSTANCE_CONNECTION_NAME=${_CLOUD_SQL_INSTANCE},GCP_LOCATION=${_REGION},VERTEX_LOCATION=${_VERTEX_LOCATION},VERTEX_EMBEDDING_LOCATION=${_VERTEX_EMBEDDING_LOCATION},GEMINI_CHAT_MODEL=${_GEMINI_CHAT_MODEL},GEMINI_EMBEDDING_MODEL=${_GEMINI_EMBEDDING_MODEL},DB_POOL_MAX=${_API_DB_POOL_MAX},VRBO_PROVIDER_MODE=${_VRBO_PROVIDER_MODE},AIRBNB_PROVIDER_MODE=${_AIRBNB_PROVIDER_MODE},GCS_MEDIA_BUCKET=${_GCS_MEDIA_BUCKET},CDN_BASE_URL=${_CDN_BASE_URL},FRONTEND_URL=${_WEB_PUBLIC_URL}
+      - --set-secrets=DATABASE_URL=coop-database-url:latest,STRIPE_SECRET_KEY=coop-stripe-secret-key:latest,STRIPE_WEBHOOK_SECRET=coop-stripe-webhook-secret:latest
 
   # -------------------------------------------------------------------------
-  # 4. DEPLOY SOLIDSTART SSR FRONTEND TO CLOUD RUN
+  # 4. DEPLOY SCHEDULED MAINTENANCE CLOUD RUN JOB (IN PARALLEL WITH DEPLOY-API)
   # -------------------------------------------------------------------------
-  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    id: deploy-maintenance-job
+    waitFor: [push-api]
+    entrypoint: gcloud
+    args:
+      - run
+      - jobs
+      - deploy
+      - ${_MAINTENANCE_JOB}
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:${BUILD_ID}
+      - --region=${_REGION}
+      - --service-account=${_API_SERVICE_ACCOUNT}@${PROJECT_ID}.iam.gserviceaccount.com
+      - --command=node
+      - --args=dist/jobs/maintenance.js
+      - --cpu=1
+      - --memory=512Mi
+      - --max-retries=1
+      - --task-timeout=10m
+      - --set-cloudsql-instances=${_CLOUD_SQL_INSTANCE}
+      - --set-env-vars=NODE_ENV=production,APP_ENV=${_APP_ENV},GCP_PROJECT_ID=${PROJECT_ID},FIREBASE_PROJECT_ID=${_FIREBASE_PROJECT_ID},CLOUD_SQL_INSTANCE_CONNECTION_NAME=${_CLOUD_SQL_INSTANCE},GCP_LOCATION=${_REGION},VERTEX_LOCATION=${_VERTEX_LOCATION},VERTEX_EMBEDDING_LOCATION=${_VERTEX_EMBEDDING_LOCATION},GEMINI_CHAT_MODEL=${_GEMINI_CHAT_MODEL},GEMINI_EMBEDDING_MODEL=${_GEMINI_EMBEDDING_MODEL},DB_POOL_MAX=2,PENDING_BOOKING_TTL_MINUTES=30,GCS_MEDIA_BUCKET=${_GCS_MEDIA_BUCKET},CDN_BASE_URL=${_CDN_BASE_URL},FRONTEND_URL=${_WEB_PUBLIC_URL}
+      - --set-secrets=DATABASE_URL=coop-database-url:latest,STRIPE_SECRET_KEY=coop-stripe-secret-key:latest,STRIPE_WEBHOOK_SECRET=coop-stripe-webhook-secret:latest
+
+  # -------------------------------------------------------------------------
+  # 5. DEPLOY SOLIDJS STATIC SPA FRONTEND TO CLOUD RUN (NGINX)
+  # -------------------------------------------------------------------------
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     id: deploy-web
     waitFor: [push-web, deploy-api]
     entrypoint: gcloud
@@ -98,12 +202,14 @@ steps:
       - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:${BUILD_ID}
       - --region=${_REGION}
       - --platform=managed
+      - --service-account=${_WEB_SERVICE_ACCOUNT}@${PROJECT_ID}.iam.gserviceaccount.com
       - --allow-unauthenticated
       - --port=8080
       - --cpu=1
       - --memory=512Mi
       - --min-instances=0
       - --max-instances=10
+      - --update-env-vars=VITE_API_URL=${_API_PUBLIC_URL},VITE_ADSENSE_CLIENT_ID=${_VITE_ADSENSE_CLIENT_ID},VITE_ADSENSE_SLOT_HOME_HERO=${_VITE_ADSENSE_SLOT_HOME_HERO},VITE_ADSENSE_SLOT_SEARCH_TOP=${_VITE_ADSENSE_SLOT_SEARCH_TOP},VITE_ADSENSE_SLOT_LISTING_SIDEBAR=${_VITE_ADSENSE_SLOT_LISTING_SIDEBAR},VITE_ADSENSE_TEST_MODE=${_VITE_ADSENSE_TEST_MODE}
 
 images:
   - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:${BUILD_ID}

@@ -1,14 +1,18 @@
+import { getApiBaseUrl } from "~/lib/api-config";
 import { Show, createSignal } from "solid-js";
 import { useNavigate, useSearchParams } from "@solidjs/router";
 import { Title } from "@solidjs/meta";
-import { LogIn, Mail, Lock, KeyRound, Globe } from "@lucide/solid";
+import { LogIn, Mail, KeyRound, Globe } from "@lucide/solid";
+import PasswordInput from "~/components/forms/PasswordInput";
+import { ActionLabel } from "~/components/ui/ActionLabel";
+import { createActionFeedback } from "~/lib/action-feedback";
 import {
   GoogleAuthProvider,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
 } from "firebase/auth";
-import { getClientAuth } from "~/lib/firebase";
+import { getClientAuthReady } from "~/lib/firebase";
 
 function mapFirebaseAuthError(err: unknown): string {
   if (typeof err === "object" && err !== null && "code" in err) {
@@ -39,12 +43,17 @@ export default function LoginPage() {
   const [password, setPassword] = createSignal("");
   const [submitting, setSubmitting] = createSignal(false);
   const [resetSending, setResetSending] = createSignal(false);
+  const actionFb = createActionFeedback();
   const [feedback, setFeedback] = createSignal<{ type: "success" | "error"; text: string } | null>(
-    null
+    searchParams.expired === "idle"
+      ? { type: "error", text: "You were signed out due to inactivity." }
+      : searchParams.expired === "absolute"
+        ? { type: "error", text: "Your session reached the maximum sign-in duration. Please sign in again." }
+        : null
   );
 
   const redirectAfterLogin = async () => {
-    const auth = getClientAuth();
+    const auth = await getClientAuthReady();
     const fbUser = auth.currentUser;
     if (!fbUser) return;
 
@@ -56,7 +65,7 @@ export default function LoginPage() {
     // Check if backend profile exists and is verified
     try {
       const token = await fbUser.getIdToken();
-      const res = await fetch(`${import.meta.env.VITE_API_URL}/api/users/me`, {
+      const res = await fetch(`${getApiBaseUrl()}/api/users/me`, {
         headers: { Authorization: `Bearer ${token}` },
       });
 
@@ -77,7 +86,7 @@ export default function LoginPage() {
           navigate(redirectParam);
           return;
         }
-        navigate(data.user.role === "LANDLORD" ? "/dashboard" : "/search");
+        navigate(data.user.role === "HOST" ? "/dashboard" : "/search");
         return;
       }
     } catch {
@@ -93,7 +102,7 @@ export default function LoginPage() {
     setFeedback(null);
 
     try {
-      const auth = getClientAuth();
+      const auth = await getClientAuthReady();
       await signInWithEmailAndPassword(auth, email().trim(), password());
       await redirectAfterLogin();
     } catch (err) {
@@ -108,7 +117,7 @@ export default function LoginPage() {
     setFeedback(null);
 
     try {
-      const auth = getClientAuth();
+      const auth = await getClientAuthReady();
       const provider = new GoogleAuthProvider();
       await signInWithPopup(auth, provider);
       await redirectAfterLogin();
@@ -132,8 +141,9 @@ export default function LoginPage() {
     setResetSending(true);
     setFeedback(null);
     try {
-      const auth = getClientAuth();
+      const auth = await getClientAuthReady();
       await sendPasswordResetEmail(auth, trimmedEmail);
+      actionFb.markDone("reset");
       setFeedback({
         type: "success",
         text: `Password reset email sent to ${trimmedEmail}.`,
@@ -147,7 +157,7 @@ export default function LoginPage() {
 
   return (
     <main class="max-w-md mx-auto px-4 py-12">
-      <Title>Log In | The Coop</Title>
+      <Title>Log In | Vacation Marketplace</Title>
 
       <div class="card bg-base-100 border border-base-300 shadow-lg p-6 sm:p-8 space-y-5">
         <div class="text-center space-y-1">
@@ -199,30 +209,36 @@ export default function LoginPage() {
               <span class="label-text text-xs font-semibold">Password</span>
               <button
                 type="button"
-                class="link link-primary text-xs flex items-center gap-1"
+                class={`link text-xs flex items-center gap-1 ${actionFb.isDone("reset") ? "link-success" : "link-primary"}`}
                 disabled={resetSending()}
                 onClick={() => void handleForgotPassword()}
               >
-                <KeyRound class="w-3 h-3" />
-                {resetSending() ? "Sending..." : "Forgot password?"}
+                <ActionLabel
+                  pending={resetSending()}
+                  done={actionFb.isDone("reset")}
+                  idle="Forgot password?"
+                  pendingText="Sending..."
+                  doneText="Reset Email Sent!"
+                  idleIcon={<KeyRound class="w-3 h-3" />}
+                />
               </button>
             </div>
-            <div class="relative">
-              <Lock class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
-              <input
-                type="password"
-                placeholder="••••••••"
-                class="input input-bordered input-sm w-full pl-9"
-                value={password()}
-                onInput={(e) => setPassword(e.currentTarget.value)}
-                required
-              />
-            </div>
+            <PasswordInput
+              value={password()}
+              onInput={setPassword}
+              autocomplete="current-password"
+              required
+            />
           </label>
 
           <button type="submit" class="btn btn-primary btn-sm w-full gap-1.5" disabled={submitting()}>
-            <LogIn class="w-4 h-4" />
-            {submitting() ? "Signing in..." : "Sign In"}
+            <ActionLabel
+              pending={submitting()}
+              idle="Sign In"
+              pendingText="Signing in..."
+              doneText="Signed In!"
+              idleIcon={<LogIn class="w-4 h-4" />}
+            />
           </button>
         </form>
 

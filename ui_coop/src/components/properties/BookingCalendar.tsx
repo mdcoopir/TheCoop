@@ -1,27 +1,62 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
-import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, ShieldCheck } from "@lucide/solid";
+import { getApiBaseUrl } from "~/lib/api-config";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Calendar as CalendarIcon,
+  ShieldCheck,
+  FlaskConical,
+  CheckCircle2,
+  RotateCcw,
+} from "@lucide/solid";
 import { useAuth } from "~/lib/auth-context";
+import { formatUsd, loadPlatformPricing } from "~/lib/platform-pricing";
+import { formatUsDate } from "~/lib/date-format";
+import { ActionLabel } from "~/components/ui/ActionLabel";
+import { createActionFeedback } from "~/lib/action-feedback";
+import PlusSavingsPromo from "~/components/membership/PlusSavingsPromo";
 
 export interface CalendarBlockRange {
   id: string;
   blockedDates: string; // PostgreSQL half-open daterange e.g. "[2026-12-10,2026-12-15)"
   reason: "BOOKED" | "OWNER_BLOCK" | "MAINTENANCE";
+  externalSource?: "AIRBNB" | "VRBO" | string | null;
 }
 
 export interface RateOverrideRange {
   id: string;
   dateRange: string; // PostgreSQL half-open daterange
   nightlyRateCents: number;
+  label?: string | null;
+  minNights?: number | null;
+}
+
+export interface PropertyTaxRule {
+  id: string;
+  name: string;
+  taxType: "PERCENTAGE" | "FLAT_PER_NIGHT" | "FLAT_PER_STAY" | string;
+  rateBasisPoints: number;
+  flatAmountCents: number;
+  appliesToCleaningFee: boolean;
 }
 
 export interface BookingCalendarProps {
   propertyId: string;
   baseNightlyRateCents: number;
+  pricingStrategy?: string;
+  weekendNightlyRateCents?: number | null;
+  weekendDays?: number[] | null;
+  weeklyDiscountPercent?: number | null;
+  monthlyDiscountPercent?: number | null;
+  minNights?: number | null;
+  maxNights?: number | null;
   cleaningFeeCents: number;
   securityDepositCents: number;
   maxGuests: number;
   blockedRanges: CalendarBlockRange[];
   rateOverrides: RateOverrideRange[];
+  taxRules?: PropertyTaxRule[];
+  previewMode?: boolean;
   onBookingCreated?: (bookingId: string, totalAmountCents: number) => void;
 }
 
@@ -29,26 +64,25 @@ interface ParsedRange {
   start: string; // YYYY-MM-DD (inclusive)
   end: string;   // YYYY-MM-DD (exclusive)
   rateCents?: number;
+  minNights?: number | null;
+  externalSource?: string | null;
 }
 
-function parsePgDateRange(rangeStr: string, rateCents?: number): ParsedRange | null {
+function parsePgDateRange(
+  rangeStr: string,
+  rateCents?: number,
+  externalSource?: string | null,
+  minNights?: number | null
+): ParsedRange | null {
   const match = rangeStr.match(/^\[(\d{4}-\d{2}-\d{2}),(\d{4}-\d{2}-\d{2})\)$/);
   if (!match || !match[1] || !match[2]) return null;
-  return { start: match[1], end: match[2], rateCents };
+  return { start: match[1], end: match[2], rateCents, externalSource, minNights };
 }
 
 function toIsoDate(year: number, monthZeroIndexed: number, day: number): string {
   const m = String(monthZeroIndexed + 1).padStart(2, "0");
   const d = String(day).padStart(2, "0");
   return `${year}-${m}-${d}`;
-}
-
-function formatUsd(cents: number): string {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  }).format(cents / 100);
 }
 
 export default function BookingCalendar(props: BookingCalendarProps) {
@@ -63,24 +97,75 @@ export default function BookingCalendar(props: BookingCalendarProps) {
   const [checkOut, setCheckOut] = createSignal<string | null>(null);
   const [guestCount, setGuestCount] = createSignal(1);
   const [submitting, setSubmitting] = createSignal(false);
+  const [dryRunStep, setDryRunStep] = createSignal<"idle" | "checkout" | "confirmed">("idle");
+  const actionFb = createActionFeedback();
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
+  const [serviceFeeBasisPoints, setServiceFeeBasisPoints] = createSignal<number | null>(null);
+  const [serviceFeeDiscountPercent, setServiceFeeDiscountPercent] = createSignal<number>(0);
+  const [guestPlusBookingDiscount, setGuestPlusBookingDiscount] = createSignal<number>(20);
+  const [pricingError, setPricingError] = createSignal<string | null>(null);
+
+  const hasGuestPlus = () => {
+    const u = user();
+    if (!u) return false;
+    return typeof u.hasGuestPlus === "boolean" ? u.hasGuestPlus : u.tier === "PREMIUM";
+  };
+
+  const showGuestPlusBookingPromo = () =>
+    !props.previewMode &&
+    !hasGuestPlus() &&
+    guestPlusBookingDiscount() > 0 &&
+    serviceFeeDiscountPercent() < guestPlusBookingDiscount();
+
+  createEffect(
+    () => user()?.id ?? null,
+    (userId) => {
+      void (async () => {
+        try {
+          const token = userId ? await getIdToken().catch(() => null) : null;
+          const pricing = await loadPlatformPricing(token);
+          setServiceFeeBasisPoints(pricing.bookingServiceFeeBasisPoints);
+          setServiceFeeDiscountPercent(
+            pricing.appliedDiscounts?.bookingServiceFeeDiscountPercent ?? 0
+          );
+          setGuestPlusBookingDiscount(pricing.guestPlusBookingFeeDiscountPercent ?? 20);
+          setPricingError(null);
+        } catch {
+          setPricingError("Unable to load current service fee pricing.");
+        }
+      })();
+    }
+  );
 
   const parsedBlocks = createMemo(() =>
     props.blockedRanges
-      .map((b) => parsePgDateRange(b.blockedDates))
+      .map((b) => parsePgDateRange(b.blockedDates, undefined, b.externalSource ?? null))
       .filter((r): r is ParsedRange => r !== null)
   );
 
   const parsedOverrides = createMemo(() =>
     props.rateOverrides
-      .map((o) => parsePgDateRange(o.dateRange, o.nightlyRateCents))
+      .map((o) => parsePgDateRange(o.dateRange, o.nightlyRateCents, null, o.minNights ?? null))
       .filter((r): r is ParsedRange => r !== null)
   );
 
   // A night is occupied if dateIso falls inside [start, end)
+  const getNightBlock = (dateIso: string): ParsedRange | undefined => {
+    return parsedBlocks().find((b) => dateIso >= b.start && dateIso < b.end);
+  };
+
   const isNightBlocked = (dateIso: string): boolean => {
     if (dateIso < todayIso) return true;
-    return parsedBlocks().some((b) => dateIso >= b.start && dateIso < b.end);
+    return Boolean(getNightBlock(dateIso));
+  };
+
+  const getBlockedTooltip = (dateIso: string): string | undefined => {
+    if (dateIso < todayIso) return "Past date";
+    const block = getNightBlock(dateIso);
+    if (!block) return undefined;
+    if (block.externalSource === "AIRBNB") return "Unavailable (booked on Airbnb)";
+    if (block.externalSource === "VRBO") return "Unavailable (booked on Vrbo)";
+    return "Unavailable";
   };
 
   // Check whether every night in [startIso, endIso) is open
@@ -88,15 +173,36 @@ export default function BookingCalendar(props: BookingCalendarProps) {
     return !parsedBlocks().some((b) => startIso < b.end && endIso > b.start);
   };
 
-  const getNightlyRateCents = (dateIso: string): number => {
-    const match = parsedOverrides().find((o) => dateIso >= o.start && dateIso < o.end);
-    return match?.rateCents ?? props.baseNightlyRateCents;
+  const strategy = () => props.pricingStrategy ?? "FIXED_BASE";
+  const useSeasonalOverrides = () =>
+    strategy() === "SEASONAL_AND_HOLIDAY" || strategy() === "SMART_BALANCED";
+  const useWeekendRates = () =>
+    (strategy() === "WEEKEND_PREMIUM" || strategy() === "SMART_BALANCED") &&
+    Boolean(props.weekendNightlyRateCents && props.weekendNightlyRateCents > 0);
+  const useStayDiscounts = () =>
+    strategy() === "LENGTH_OF_STAY" || strategy() === "SMART_BALANCED";
+  const weekendDaySet = createMemo(() => {
+    const days = props.weekendDays;
+    return new Set(Array.isArray(days) && days.length > 0 ? days : [5, 6]);
+  });
+
+  const getNightlyRateInfo = (dateIso: string): { rateCents: number; minNights: number | null } => {
+    if (useSeasonalOverrides()) {
+      const match = parsedOverrides().find((o) => dateIso >= o.start && dateIso < o.end);
+      if (match && typeof match.rateCents === "number") {
+        return { rateCents: match.rateCents, minNights: match.minNights ?? null };
+      }
+    }
+    if (useWeekendRates() && props.weekendNightlyRateCents) {
+      const dow = new Date(`${dateIso}T00:00:00Z`).getUTCDay();
+      if (weekendDaySet().has(dow)) {
+        return { rateCents: props.weekendNightlyRateCents, minNights: null };
+      }
+    }
+    return { rateCents: props.baseNightlyRateCents, minNights: null };
   };
 
-  // Build calendar grid cells for the currently viewed month
-  const monthDays = createMemo(() => {
-    const year = viewYear();
-    const month = viewMonth();
+  const buildMonthCells = (year: number, month: number) => {
     const firstWeekday = new Date(year, month, 1).getDay();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
 
@@ -108,14 +214,52 @@ export default function BookingCalendar(props: BookingCalendarProps) {
       cells.push({ day: d, iso: toIsoDate(year, month, d) });
     }
     return cells;
+  };
+
+  // Build calendar grids for 2 consecutive months starting on the viewed month
+  const displayedMonths = createMemo(() => {
+    const y1 = viewYear();
+    const m1 = viewMonth();
+    const y2 = m1 === 11 ? y1 + 1 : y1;
+    const m2 = (m1 + 1) % 12;
+
+    const formatMonthTitle = (y: number, m: number) =>
+      new Date(y, m, 1).toLocaleDateString("en-US", {
+        month: "long",
+        year: "numeric",
+      });
+
+    return [
+      {
+        key: `${y1}-${m1}`,
+        year: y1,
+        month: m1,
+        label: formatMonthTitle(y1, m1),
+        days: buildMonthCells(y1, m1),
+      },
+      {
+        key: `${y2}-${m2}`,
+        year: y2,
+        month: m2,
+        label: formatMonthTitle(y2, m2),
+        days: buildMonthCells(y2, m2),
+      },
+    ];
   });
 
-  const monthLabel = createMemo(() =>
-    new Date(viewYear(), viewMonth(), 1).toLocaleDateString("en-US", {
-      month: "long",
-      year: "numeric",
-    })
-  );
+  const monthRangeLabel = createMemo(() => {
+    const [first, second] = displayedMonths();
+    if (!first || !second) return "";
+    const firstShort = new Date(first.year, first.month, 1).toLocaleDateString("en-US", {
+      month: "short",
+    });
+    const secondShort = new Date(second.year, second.month, 1).toLocaleDateString("en-US", {
+      month: "short",
+    });
+    return first.year === second.year
+      ? `${firstShort} – ${secondShort} ${first.year}`
+      : `${firstShort} ${first.year} – ${secondShort} ${second.year}`;
+  });
 
   const prevMonth = () => {
     if (viewMonth() === 0) {
@@ -137,6 +281,7 @@ export default function BookingCalendar(props: BookingCalendarProps) {
 
   const handleDateClick = (iso: string) => {
     setErrorMsg(null);
+    setDryRunStep("idle");
     const currentIn = checkIn();
     const currentOut = checkOut();
 
@@ -157,34 +302,98 @@ export default function BookingCalendar(props: BookingCalendarProps) {
     setCheckOut(iso);
   };
 
-  // Itemized price calculation matching backend booking.service.ts
+  // Itemized price calculation matching backend pricing-strategy.service.ts
   const pricing = createMemo(() => {
     const start = checkIn();
     const end = checkOut();
-    if (!start || !end) return null;
+    const feeBasisPoints = serviceFeeBasisPoints();
+    if (!start || !end || feeBasisPoints === null) return null;
 
     let nights = 0;
-    let subtotalCents = 0;
+    let rawSubtotalCents = 0;
+    let effectiveMinNights = Math.max(1, props.minNights ?? 1);
+    const effectiveMaxNights = Math.max(effectiveMinNights, props.maxNights ?? 30);
     const cursor = new Date(`${start}T00:00:00Z`);
     const endDate = new Date(`${end}T00:00:00Z`);
 
     while (cursor < endDate) {
       const iso = cursor.toISOString().slice(0, 10);
-      subtotalCents += getNightlyRateCents(iso);
+      const info = getNightlyRateInfo(iso);
+      rawSubtotalCents += info.rateCents;
+      if (info.minNights && info.minNights > effectiveMinNights) {
+        effectiveMinNights = info.minNights;
+      }
       nights += 1;
       cursor.setUTCDate(cursor.getUTCDate() + 1);
     }
 
-    const serviceFeeCents = Math.round(subtotalCents * 0.12);
-    const totalAmountCents = subtotalCents + props.cleaningFeeCents + serviceFeeCents;
+    let lengthOfStayDiscountPercent = 0;
+    if (useStayDiscounts()) {
+      const monthlyPct = props.monthlyDiscountPercent ?? 0;
+      const weeklyPct = props.weeklyDiscountPercent ?? 0;
+      if (nights >= 28 && monthlyPct > 0) {
+        lengthOfStayDiscountPercent = monthlyPct;
+      } else if (nights >= 7 && weeklyPct > 0) {
+        lengthOfStayDiscountPercent = weeklyPct;
+      }
+    }
+
+    const lengthOfStayDiscountCents =
+      lengthOfStayDiscountPercent > 0
+        ? Math.round((rawSubtotalCents * lengthOfStayDiscountPercent) / 100)
+        : 0;
+    const subtotalCents = Math.max(0, rawSubtotalCents - lengthOfStayDiscountCents);
+    const serviceFeeCents = Math.round((subtotalCents * feeBasisPoints) / 10_000);
+
+    const taxLineItems: Array<{ id: string; name: string; rateLabel: string; amountCents: number }> =
+      [];
+    let taxTotalCents = 0;
+    for (const rule of props.taxRules ?? []) {
+      let amountCents = 0;
+      let rateLabel = "";
+      if (rule.taxType === "FLAT_PER_NIGHT") {
+        const flat = Math.max(0, Math.round(rule.flatAmountCents || 0));
+        amountCents = flat * nights;
+        rateLabel = `${formatUsd(flat)}/night`;
+      } else if (rule.taxType === "FLAT_PER_STAY") {
+        const flat = Math.max(0, Math.round(rule.flatAmountCents || 0));
+        amountCents = flat;
+        rateLabel = `${formatUsd(flat)}/stay`;
+      } else {
+        const bps = Math.max(0, Math.min(5000, Math.round(rule.rateBasisPoints || 0)));
+        const taxableBase = subtotalCents + (rule.appliesToCleaningFee ? props.cleaningFeeCents : 0);
+        amountCents = Math.round((taxableBase * bps) / 10_000);
+        rateLabel = `${(bps / 100).toFixed(2).replace(/\.?0+$/, "")}%`;
+      }
+      if (amountCents > 0) {
+        taxTotalCents += amountCents;
+        taxLineItems.push({ id: rule.id, name: rule.name, rateLabel, amountCents });
+      }
+    }
+
+    const totalAmountCents =
+      subtotalCents + props.cleaningFeeCents + serviceFeeCents + taxTotalCents;
+
+    const stayRuleError =
+      nights < effectiveMinNights
+        ? `Minimum stay for these dates is ${effectiveMinNights} night${effectiveMinNights === 1 ? "" : "s"}.`
+        : nights > effectiveMaxNights
+          ? `Maximum stay for this property is ${effectiveMaxNights} nights.`
+          : null;
 
     return {
       nights,
+      rawSubtotalCents,
+      lengthOfStayDiscountPercent,
+      lengthOfStayDiscountCents,
       subtotalCents,
       cleaningFeeCents: props.cleaningFeeCents,
       serviceFeeCents,
+      taxLineItems,
+      taxTotalCents,
       securityDepositCents: props.securityDepositCents,
       totalAmountCents,
+      stayRuleError,
     };
   });
 
@@ -199,7 +408,7 @@ export default function BookingCalendar(props: BookingCalendarProps) {
       return;
     }
     if (!currentUser.emailVerified || !currentUser.phoneVerified) {
-      setErrorMsg("Verify both your email and phone number in Account > Verification before booking.");
+      setErrorMsg("Complete Profile & ID Verification, including email and phone verification, before booking.");
       return;
     }
 
@@ -208,7 +417,7 @@ export default function BookingCalendar(props: BookingCalendarProps) {
 
     try {
       const token = await getIdToken();
-      const res = await fetch(`${import.meta.env.VITE_API_URL}/api/bookings`, {
+      const res = await fetch(`${getApiBaseUrl()}/api/bookings`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -228,6 +437,7 @@ export default function BookingCalendar(props: BookingCalendarProps) {
         return;
       }
 
+      actionFb.markDone("reserve");
       props.onBookingCreated?.(data.booking.id, data.totalAmountCents);
     } catch {
       setErrorMsg("Network error while locking your reservation dates.");
@@ -239,6 +449,18 @@ export default function BookingCalendar(props: BookingCalendarProps) {
   return (
     <div class="card bg-base-100 border border-base-300 shadow-lg">
       <div class="card-body p-5 space-y-4">
+        <Show when={props.previewMode}>
+          <div class="rounded-lg border border-warning/70 bg-warning/15 px-3 py-2 text-xs flex items-start gap-2">
+            <FlaskConical class="w-4 h-4 text-warning shrink-0 mt-0.5" />
+            <div>
+              <p class="font-bold">Dry-Run Booking Simulator</p>
+              <p class="opacity-80">
+                Test dates, rates, discounts &amp; taxes like a real guest — no charge and no dates blocked.
+              </p>
+            </div>
+          </div>
+        </Show>
+
         {/* Header Rate */}
         <div class="flex items-baseline justify-between">
           <div>
@@ -254,11 +476,11 @@ export default function BookingCalendar(props: BookingCalendarProps) {
         <div class="grid grid-cols-2 border border-base-300 rounded-box overflow-hidden text-xs">
           <div class="p-2.5 border-r border-base-300">
             <div class="font-bold uppercase opacity-60">Check-In</div>
-            <div class="text-sm font-medium mt-0.5">{checkIn() ?? "Add date"}</div>
+            <div class="text-sm font-medium mt-0.5">{checkIn() ? formatUsDate(checkIn()) : "Add date"}</div>
           </div>
           <div class="p-2.5">
             <div class="font-bold uppercase opacity-60">Check-Out</div>
-            <div class="text-sm font-medium mt-0.5">{checkOut() ?? "Add date"}</div>
+            <div class="text-sm font-medium mt-0.5">{checkOut() ? formatUsDate(checkOut()) : "Add date"}</div>
           </div>
           <div class="col-span-2 p-2.5 border-t border-base-300 flex items-center justify-between">
             <div>
@@ -269,7 +491,10 @@ export default function BookingCalendar(props: BookingCalendarProps) {
               aria-label="Guest count"
               class="select select-bordered select-xs"
               value={guestCount()}
-              onChange={(e) => setGuestCount(Number(e.currentTarget.value))}
+              onChange={(e) => {
+                setGuestCount(Number(e.currentTarget.value));
+                setDryRunStep("idle");
+              }}
             >
               <For each={Array.from({ length: props.maxGuests }, (_, i) => i + 1)}>
                 {(n) => <option value={n}>{n} guest{n > 1 ? "s" : ""}</option>}
@@ -278,68 +503,91 @@ export default function BookingCalendar(props: BookingCalendarProps) {
           </div>
         </div>
 
-        {/* Interactive Month Calendar */}
-        <div class="border border-base-300 rounded-box p-3 bg-base-200/40">
-          <div class="flex items-center justify-between mb-2">
-            <button type="button" class="btn btn-ghost btn-xs btn-circle" onClick={prevMonth}>
+        {/* Interactive Two-Month Calendar */}
+        <div class="border border-base-300 rounded-box p-3 bg-base-200/40 space-y-3">
+          <div class="flex items-center justify-between">
+            <button
+              type="button"
+              aria-label="Previous month"
+              class="btn btn-ghost btn-xs btn-circle"
+              onClick={prevMonth}
+            >
               <ChevronLeft class="w-4 h-4" />
             </button>
             <span class="text-sm font-semibold flex items-center gap-1.5">
               <CalendarIcon class="w-3.5 h-3.5 opacity-70" />
-              {monthLabel()}
+              {monthRangeLabel()}
             </span>
-            <button type="button" class="btn btn-ghost btn-xs btn-circle" onClick={nextMonth}>
+            <button
+              type="button"
+              aria-label="Next month"
+              class="btn btn-ghost btn-xs btn-circle"
+              onClick={nextMonth}
+            >
               <ChevronRight class="w-4 h-4" />
             </button>
           </div>
 
-          <div class="grid grid-cols-7 text-center text-[11px] font-semibold opacity-60 mb-1">
-            <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
-          </div>
+          <div class="space-y-3">
+            <For each={displayedMonths()}>
+              {(monthBlock, idx) => (
+                <div class={idx() > 0 ? "pt-2.5 border-t border-base-300/70" : ""}>
+                  <h3 class="text-xs font-bold text-center mb-1.5 opacity-85">
+                    {monthBlock.label}
+                  </h3>
 
-          <div class="grid grid-cols-7 gap-1 text-center">
-            <For each={monthDays()}>
-              {(cell) => {
-                if (!cell.iso || !cell.day) return <div class="h-8" />;
-                const iso = cell.iso;
+                  <div class="grid grid-cols-7 text-center text-[11px] font-semibold opacity-60 mb-1">
+                    <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+                  </div>
 
-                const isStart = () => checkIn() === iso;
-                const isEnd = () => checkOut() === iso;
-                const isInRange = () => {
-                  const s = checkIn();
-                  const e = checkOut();
-                  return Boolean(s && e && iso > s && iso < e);
-                };
+                  <div class="grid grid-cols-7 gap-1 text-center">
+                    <For each={monthBlock.days}>
+                      {(cell) => {
+                        if (!cell.iso || !cell.day) return <div class="h-7" />;
+                        const iso = cell.iso;
 
-                // Allow clicking a blocked start date ONLY when picking checkOut
-                const isDisabled = () => {
-                  const s = checkIn();
-                  const e = checkOut();
-                  if (s && !e && iso > s) {
-                    return !isRangeClear(s, iso);
-                  }
-                  return isNightBlocked(iso);
-                };
+                        const isStart = () => checkIn() === iso;
+                        const isEnd = () => checkOut() === iso;
+                        const isInRange = () => {
+                          const s = checkIn();
+                          const e = checkOut();
+                          return Boolean(s && e && iso > s && iso < e);
+                        };
 
-                return (
-                  <button
-                    type="button"
-                    disabled={isDisabled()}
-                    onClick={() => handleDateClick(iso)}
-                    class={`h-8 rounded-btn text-xs font-medium transition ${
-                      isStart() || isEnd()
-                        ? "bg-primary text-primary-content font-bold"
-                        : isInRange()
-                        ? "bg-primary/20 text-base-content"
-                        : isDisabled()
-                        ? "opacity-30 line-through cursor-not-allowed"
-                        : "hover:bg-base-300"
-                    }`}
-                  >
-                    {cell.day}
-                  </button>
-                );
-              }}
+                        // Allow clicking a blocked start date ONLY when picking checkOut
+                        const isDisabled = () => {
+                          const s = checkIn();
+                          const e = checkOut();
+                          if (s && !e && iso > s) {
+                            return !isRangeClear(s, iso);
+                          }
+                          return isNightBlocked(iso);
+                        };
+
+                        return (
+                          <button
+                            type="button"
+                            disabled={isDisabled()}
+                            title={getBlockedTooltip(iso)}
+                            onClick={() => handleDateClick(iso)}
+                            class={`h-7 rounded-btn text-xs font-medium transition ${
+                              isStart() || isEnd()
+                                ? "bg-primary text-primary-content font-bold"
+                                : isInRange()
+                                ? "bg-primary/20 text-base-content"
+                                : isDisabled()
+                                ? "opacity-30 line-through cursor-not-allowed"
+                                : "hover:bg-base-300"
+                            }`}
+                          >
+                            {cell.day}
+                          </button>
+                        );
+                      }}
+                    </For>
+                  </div>
+                </div>
+              )}
             </For>
           </div>
         </div>
@@ -354,20 +602,54 @@ export default function BookingCalendar(props: BookingCalendarProps) {
         <Show when={pricing()}>
           {(p) => (
             <div class="space-y-2 pt-2 border-t border-base-300 text-sm">
+              <Show when={p().stayRuleError}>
+                <div class="alert alert-warning text-xs py-2">
+                  <span>{p().stayRuleError}</span>
+                </div>
+              </Show>
               <div class="flex justify-between">
                 <span class="opacity-80">{p().nights} night{p().nights > 1 ? "s" : ""}</span>
-                <span>{formatUsd(p().subtotalCents)}</span>
+                <span>{formatUsd(p().rawSubtotalCents)}</span>
               </div>
+              <Show when={p().lengthOfStayDiscountCents > 0}>
+                <div class="flex justify-between text-success font-medium">
+                  <span>
+                    {p().nights >= 28 ? "Monthly" : "Weekly"} stay discount ({p().lengthOfStayDiscountPercent}% off)
+                  </span>
+                  <span>-{formatUsd(p().lengthOfStayDiscountCents)}</span>
+                </div>
+              </Show>
               <Show when={p().cleaningFeeCents > 0}>
                 <div class="flex justify-between">
                   <span class="opacity-80">Cleaning fee</span>
                   <span>{formatUsd(p().cleaningFeeCents)}</span>
                 </div>
               </Show>
-              <div class="flex justify-between">
-                <span class="opacity-80">Coop service fee</span>
+              <div class="flex justify-between items-center gap-2">
+                <span class="opacity-80 flex flex-wrap items-center gap-1.5">
+                  <span>Vacation Marketplace service fee</span>
+                  <Show when={serviceFeeDiscountPercent() > 0}>
+                    <span class="badge badge-success badge-outline badge-xs">
+                      {user()?.hasGuestPlus &&
+                      guestPlusBookingDiscount() > 0 &&
+                      serviceFeeDiscountPercent() === guestPlusBookingDiscount()
+                        ? `Guest Plus ${serviceFeeDiscountPercent()}% off`
+                        : `${serviceFeeDiscountPercent()}% off applied`}
+                    </span>
+                  </Show>
+                </span>
                 <span>{formatUsd(p().serviceFeeCents)}</span>
               </div>
+              <For each={p().taxLineItems}>
+                {(tax) => (
+                  <div class="flex justify-between gap-2">
+                    <span class="opacity-80">
+                      {tax.name} ({tax.rateLabel})
+                    </span>
+                    <span>{formatUsd(tax.amountCents)}</span>
+                  </div>
+                )}
+              </For>
               <div class="flex justify-between font-bold text-base pt-2 border-t border-base-300">
                 <span>Total</span>
                 <span>{formatUsd(p().totalAmountCents)}</span>
@@ -375,21 +657,216 @@ export default function BookingCalendar(props: BookingCalendarProps) {
               <Show when={p().securityDepositCents > 0}>
                 <div class="flex items-center gap-1.5 text-xs opacity-70 pt-1">
                   <ShieldCheck class="w-4 h-4 text-success shrink-0" />
-                  <span>Includes {formatUsd(p().securityDepositCents)} refundable security hold</span>
+                  <span>
+                    Listing security deposit: {formatUsd(p().securityDepositCents)}. It is not collected by the platform and any separately collected deposit must be refunded in full.
+                  </span>
                 </div>
               </Show>
             </div>
           )}
         </Show>
+        <Show when={pricingError()}>
+          <div class="alert alert-error text-xs py-2">
+            <span>{pricingError()}</span>
+          </div>
+        </Show>
 
-        <button
-          type="button"
-          class="btn btn-primary w-full"
-          disabled={!checkIn() || !checkOut() || submitting()}
-          onClick={handleReserve}
+        {/* Guest Plus Service Fee Savings Promo (non-Guest Plus users) */}
+        <Show when={showGuestPlusBookingPromo()}>
+          {(() => {
+            const pct = () => guestPlusBookingDiscount();
+            const currentPricing = () => pricing();
+            const potentialSavingsCents = () => {
+              const p = currentPricing();
+              if (!p || p.serviceFeeCents <= 0) return 0;
+              return Math.round((p.serviceFeeCents * pct()) / 100);
+            };
+            return (
+              <PlusSavingsPromo
+                plan="GUEST_PLUS"
+                compact
+                returnTo={`/properties/${props.propertyId}`}
+                headline={
+                  potentialSavingsCents() > 0
+                    ? `Save ${formatUsd(potentialSavingsCents())} on this stay with Guest Plus`
+                    : `Save ${pct()}% on booking service fees with Guest Plus`
+                }
+                detail={`Guest Plus members get ${pct()}% off Vacation Marketplace booking service fees (hosts still keep 100%) and AI trip assistance.`}
+              />
+            );
+          })()}
+        </Show>
+
+        <Show
+          when={props.previewMode}
+          fallback={
+            <button
+              type="button"
+              class={`btn w-full gap-1.5 ${actionFb.isDone("reserve") ? "btn-success" : "btn-primary"}`}
+              disabled={
+                !checkIn() ||
+                !checkOut() ||
+                serviceFeeBasisPoints() === null ||
+                Boolean(pricing()?.stayRuleError) ||
+                submitting()
+              }
+              onClick={handleReserve}
+            >
+              <ActionLabel
+                pending={submitting()}
+                done={actionFb.isDone("reserve")}
+                idle="Reserve & Checkout"
+                pendingText="Reserving..."
+                doneText="Dates Reserved!"
+              />
+            </button>
+          }
         >
-          {submitting() ? <span class="loading loading-spinner loading-sm" /> : "Reserve & Checkout"}
-        </button>
+          <Show when={dryRunStep() === "idle"}>
+            <button
+              type="button"
+              class="btn btn-warning w-full gap-1.5"
+              disabled={
+                !checkIn() ||
+                !checkOut() ||
+                serviceFeeBasisPoints() === null ||
+                Boolean(pricing()?.stayRuleError)
+              }
+              onClick={() => {
+                if (!checkIn() || !checkOut() || pricing()?.stayRuleError) return;
+                setErrorMsg(null);
+                setDryRunStep("checkout");
+              }}
+            >
+              <FlaskConical class="w-4 h-4" />
+              Test Booking Flow (Dry Run)
+            </button>
+          </Show>
+
+          <Show when={dryRunStep() === "checkout" && pricing()}>
+            {(p) => {
+              const hostPayoutCents = () => p().subtotalCents + p().cleaningFeeCents;
+              return (
+                <div class="rounded-box border-2 border-warning bg-base-200 p-3.5 space-y-3 text-xs">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="badge badge-warning badge-sm font-bold gap-1">
+                      <FlaskConical class="w-3 h-3" /> Simulated Checkout
+                    </span>
+                    <span class="opacity-70">Dry Run — No Charge</span>
+                  </div>
+
+                  <div class="space-y-1.5">
+                    <div class="flex justify-between">
+                      <span class="opacity-75">Dates</span>
+                      <span class="font-semibold">
+                        {formatUsDate(checkIn())} &rarr; {formatUsDate(checkOut())} ({p().nights} night{p().nights === 1 ? "" : "s"})
+                      </span>
+                    </div>
+                    <div class="flex justify-between">
+                      <span class="opacity-75">Guests</span>
+                      <span class="font-semibold">
+                        {guestCount()} guest{guestCount() === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                    <div class="flex justify-between pt-1 border-t border-base-300">
+                      <span class="opacity-75">Guest Total</span>
+                      <span class="font-bold">{formatUsd(p().totalAmountCents)}</span>
+                    </div>
+                    <div class="flex justify-between text-success font-semibold">
+                      <span>Estimated Host Payout (100%)</span>
+                      <span>{formatUsd(hostPayoutCents())}</span>
+                    </div>
+                    <div class="flex justify-between opacity-75">
+                      <span>Platform Service Fee (paid by guest)</span>
+                      <span>{formatUsd(p().serviceFeeCents)}</span>
+                    </div>
+                    <Show when={p().taxTotalCents > 0}>
+                      <div class="flex justify-between opacity-75">
+                        <span>Estimated Taxes</span>
+                        <span>{formatUsd(p().taxTotalCents)}</span>
+                      </div>
+                    </Show>
+                  </div>
+
+                  <div class="space-y-1.5 pt-1">
+                    <button
+                      type="button"
+                      class="btn btn-success btn-sm w-full gap-1.5"
+                      onClick={() => setDryRunStep("confirmed")}
+                    >
+                      <CheckCircle2 class="w-4 h-4" />
+                      Simulate Successful Payment
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-xs w-full"
+                      onClick={() => setDryRunStep("idle")}
+                    >
+                      Back to Calendar
+                    </button>
+                  </div>
+                </div>
+              );
+            }}
+          </Show>
+
+          <Show when={dryRunStep() === "confirmed" && pricing()}>
+            {(p) => {
+              const hostPayoutCents = () => p().subtotalCents + p().cleaningFeeCents;
+              return (
+                <div
+                  role="status"
+                  class="rounded-box border-2 border-success bg-success/10 p-3.5 space-y-3 text-xs"
+                >
+                  <div class="flex items-start gap-2">
+                    <CheckCircle2 class="w-5 h-5 text-success shrink-0 mt-0.5" />
+                    <div>
+                      <p class="font-bold text-sm">Simulated Booking Confirmed</p>
+                      <p class="opacity-80 mt-0.5">
+                        Dry run complete — no card was charged, no emails were sent, and no dates
+                        were blocked on your calendar.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div class="rounded-lg bg-base-100 border border-base-300 p-2.5 space-y-1">
+                    <div class="flex justify-between">
+                      <span class="opacity-70">Stay</span>
+                      <span class="font-semibold">
+                        {formatUsDate(checkIn())} &ndash; {formatUsDate(checkOut())}
+                      </span>
+                    </div>
+                    <div class="flex justify-between">
+                      <span class="opacity-70">Guests</span>
+                      <span class="font-semibold">{guestCount()}</span>
+                    </div>
+                    <div class="flex justify-between">
+                      <span class="opacity-70">Guest Total</span>
+                      <span class="font-bold">{formatUsd(p().totalAmountCents)}</span>
+                    </div>
+                    <div class="flex justify-between text-success font-semibold">
+                      <span>Your Estimated Payout</span>
+                      <span>{formatUsd(hostPayoutCents())}</span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    class="btn btn-outline btn-sm w-full gap-1.5 bg-base-100"
+                    onClick={() => {
+                      setDryRunStep("idle");
+                      setCheckIn(null);
+                      setCheckOut(null);
+                      setErrorMsg(null);
+                    }}
+                  >
+                    <RotateCcw class="w-3.5 h-3.5" /> Reset Test
+                  </button>
+                </div>
+              );
+            }}
+          </Show>
+        </Show>
       </div>
     </div>
   );

@@ -1,7 +1,15 @@
 import { Show, createSignal } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import { Title } from "@solidjs/meta";
-import { UserPlus, Mail, Lock, User, Globe } from "@lucide/solid";
+import { UserPlus, Mail, User, Globe } from "@lucide/solid";
+import PasswordInput from "~/components/forms/PasswordInput";
+import PasswordRequirements from "~/components/forms/PasswordRequirements";
+import { ActionLabel } from "~/components/ui/ActionLabel";
+import {
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_POLICY_SUMMARY,
+  evaluatePasswordPolicy,
+} from "~/lib/password-policy";
 import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
@@ -9,7 +17,7 @@ import {
   signInWithPopup,
   updateProfile,
 } from "firebase/auth";
-import { getClientAuth } from "~/lib/firebase";
+import { getClientAuthReady } from "~/lib/firebase";
 
 function mapRegistrationError(err: unknown): string {
   if (typeof err === "object" && err !== null && "code" in err) {
@@ -18,9 +26,12 @@ function mapRegistrationError(err: unknown): string {
       case "auth/email-already-in-use":
         return "An account with this email address already exists. Try logging in instead.";
       case "auth/weak-password":
-        return "Password must be at least 8 characters long.";
+      case "auth/password-does-not-meet-requirements":
+        return PASSWORD_POLICY_SUMMARY;
       case "auth/invalid-email":
         return "Please enter a valid email address.";
+      case "auth/operation-not-allowed":
+        return "Email and password sign-up is currently disabled. Please contact support or try signing up with Google.";
       case "auth/popup-closed-by-user":
         return "Sign-up popup was closed before completing registration.";
       default:
@@ -44,8 +55,9 @@ export default function RegisterPage() {
     e.preventDefault();
     setErrorMsg(null);
 
-    if (password().length < 8) {
-      setErrorMsg("Password must be at least 8 characters long.");
+    const policy = evaluatePasswordPolicy(password());
+    if (!policy.isValid) {
+      setErrorMsg(policy.firstError ?? PASSWORD_POLICY_SUMMARY);
       return;
     }
     if (password() !== confirmPassword()) {
@@ -55,7 +67,7 @@ export default function RegisterPage() {
 
     setSubmitting(true);
     try {
-      const auth = getClientAuth();
+      const auth = await getClientAuthReady();
       const credential = await createUserWithEmailAndPassword(
         auth,
         email().trim(),
@@ -85,7 +97,7 @@ export default function RegisterPage() {
     setErrorMsg(null);
 
     try {
-      const auth = getClientAuth();
+      const auth = await getClientAuthReady();
       const provider = new GoogleAuthProvider();
       await signInWithPopup(auth, provider);
       // Google accounts already have emailVerified=true; send user to complete SMS OTP + profile sync
@@ -99,11 +111,11 @@ export default function RegisterPage() {
 
   return (
     <main class="max-w-md mx-auto px-4 py-12">
-      <Title>Create Account | The Coop</Title>
+      <Title>Create Account | Vacation Marketplace</Title>
 
       <div class="card bg-base-100 border border-base-300 shadow-lg p-6 sm:p-8 space-y-5">
         <div class="text-center space-y-1">
-          <h1 class="text-2xl font-bold">Join The Coop</h1>
+          <h1 class="text-2xl font-bold">Join Vacation Marketplace</h1>
           <p class="text-sm opacity-75">
             Create an account to book verified stays or list your rental property.
           </p>
@@ -159,35 +171,30 @@ export default function RegisterPage() {
           </label>
 
           <label class="form-control">
-            <span class="label-text text-xs font-semibold mb-1">Password (min 8 chars)</span>
-            <div class="relative">
-              <Lock class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
-              <input
-                type="password"
-                minlength={8}
-                placeholder="••••••••"
-                class="input input-bordered input-sm w-full pl-9"
-                value={password()}
-                onInput={(e) => setPassword(e.currentTarget.value)}
-                required
-              />
-            </div>
+            <span class="label-text text-xs font-semibold mb-1">
+              Password (min {PASSWORD_MIN_LENGTH} chars)
+            </span>
+            <PasswordInput
+              value={password()}
+              onInput={setPassword}
+              minlength={PASSWORD_MIN_LENGTH}
+              autocomplete="new-password"
+              required
+            />
           </label>
+
+          <PasswordRequirements password={password()} />
 
           <label class="form-control">
             <span class="label-text text-xs font-semibold mb-1">Confirm Password</span>
-            <div class="relative">
-              <Lock class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
-              <input
-                type="password"
-                minlength={8}
-                placeholder="••••••••"
-                class="input input-bordered input-sm w-full pl-9"
-                value={confirmPassword()}
-                onInput={(e) => setConfirmPassword(e.currentTarget.value)}
-                required
-              />
-            </div>
+            <PasswordInput
+              value={confirmPassword()}
+              onInput={setConfirmPassword}
+              minlength={PASSWORD_MIN_LENGTH}
+              autocomplete="new-password"
+              fieldLabel="confirm password"
+              required
+            />
           </label>
 
           <button
@@ -195,8 +202,13 @@ export default function RegisterPage() {
             class="btn btn-primary btn-sm w-full gap-1.5 mt-2"
             disabled={submitting()}
           >
-            <UserPlus class="w-4 h-4" />
-            {submitting() ? "Creating Account..." : "Create Account"}
+            <ActionLabel
+              pending={submitting()}
+              idle="Create Account"
+              pendingText="Creating Account..."
+              doneText="Account Created!"
+              idleIcon={<UserPlus class="w-4 h-4" />}
+            />
           </button>
         </form>
 

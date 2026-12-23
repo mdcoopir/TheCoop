@@ -12,35 +12,36 @@ import Counter from './Counter';
 
 describe('<Counter />', () => {
   test('it increments on click', () => {
-    const { getByRole } = render(() => <Counter />);
-    const button = getByRole('button');
-    expect(button).toHaveTextContent('Clicks: 0');
-    fireEvent.click(button);
+    const { getAllByRole } = render(() => <Counter />);
+    const buttons = getAllByRole('button');
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]).toHaveTextContent('Clicks: 0');
+    fireEvent.click(buttons[0]);
     // Solid batches DOM updates; flush() applies them synchronously.
     flush();
-    expect(button).toHaveTextContent('Clicks: 1');
+    expect(buttons[0]).toHaveTextContent('Clicks: 1');
+    expect(buttons[1]).toHaveTextContent('Clicks: 1');
   });
 
-  test('a click re-runs one scope and trips no diagnostic', async () => {
+  test('a click re-runs only the button text bindings and trips no diagnostic', async () => {
     // captureArtifact opens Solid's dev-mode channels around the scenario —
     // diagnostics (coded reactive anti-patterns) and attribution (which
     // scopes re-ran, and why) — and folds what they saw into one artifact.
     const { artifact } = await captureArtifact(
       () => {
-        const { getByRole } = render(() => <Counter />);
-        const button = getByRole('button');
-        fireEvent.click(button);
+        const { getAllByRole } = render(() => <Counter />);
+        const buttons = getAllByRole('button');
+        fireEvent.click(buttons[0]);
         flush();
-        expect(button).toHaveTextContent('Clicks: 1');
+        expect(buttons[0]).toHaveTextContent('Clicks: 1');
       },
       { scenario: 'counter-click' },
     );
     // Correctness gate: nothing fired. Each code maps to its repair in
     // node_modules/solid-js/skills/reactivity-diagnostics/SKILL.md.
     expectNoDiagnostics(artifact);
-    // Granularity gate: one click re-runs exactly one scope — the button's
-    // text binding — and nothing else. Raise the budget only with a reason;
-    // `artifact.attribution.reruns` says what ran and what caused it.
-    expectRerunBudget(artifact, 1);
+    // Granularity gate: one click re-runs only the two button text bindings
+    // and nothing else.
+    expectRerunBudget(artifact, 2);
   });
 });

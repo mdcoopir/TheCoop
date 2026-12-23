@@ -12,8 +12,14 @@ export default function Document(props: { children: JSX.Element }) {
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <link rel="icon" href="/favicon.ico" />
-        <title>Solid App</title>
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <title>Vacation Marketplace</title>
+        <script
+          async
+          src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3815935123795852"
+          crossorigin="anonymous"
+        />
+        <script src="/runtime-config.js"></script>
         <HydrationScript />
       </head>
       <body class="text-center font-sans">{props.children}</body>

@@ -2,8 +2,14 @@ import tailwindcss from '@tailwindcss/vite';
 import { fileRoutes } from 'filesystem-routing/vite';
 import { defineConfig } from 'vitest/config';
 import solid from '@solidjs/vite-plugin';
+import { fileURLToPath, URL } from 'node:url';
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      '~': fileURLToPath(new URL('./src', import.meta.url)),
+    },
+  },
   // Turnkey client mode: no index.html and no mount file — the plugin generates
   // the entries around src/App.jsx (wrapped in src/Document.jsx) and `vite build`
   // prerenders the shell into a purely static dist/client.
@@ -21,9 +27,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: false,
     setupFiles: ['./vitest-setup.js'],
-    // if you have few tests, try commenting this
-    // out to improve performance:
-    isolate: false,
+    exclude: ['**/node_modules/**', '**/dist/**', '**/e2e/**'],
   },
   build: {
     target: 'esnext',

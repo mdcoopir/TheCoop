@@ -1,6 +1,6 @@
 export const USER_ROLES = {
-  TENANT: "TENANT",
-  LANDLORD: "LANDLORD",
+  GUEST: "GUEST",
+  HOST: "HOST",
   BOTH: "BOTH",
   ADMIN: "ADMIN",
 };

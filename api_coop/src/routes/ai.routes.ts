@@ -6,6 +6,7 @@ import { aiChatSessions, aiChatMessages } from "../db/schema.js";
 import { requireAuth, type AuthenticatedRequest } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
 import { ai, GEMINI_CHAT_MODEL } from "../lib/vertex.js";
+import { evaluateUserMemberships } from "../services/memberships.service.js";
 import {
   CONFIRMATION_REQUIRED_TOOLS,
   executeAiTool,
@@ -34,20 +35,44 @@ router.post(
   "/chat/stream",
   requireAuth,
   validate({ body: streamChatSchema }),
-  async (req: AuthenticatedRequest, res) => {
-    const user = req.currentUser!;
-    const { message } = req.body;
-    let { sessionId } = req.body;
+  async (req: AuthenticatedRequest, res, next) => {
+    const user = req.currentUser;
+    if (!user) {
+      return res.status(401).json({ error: "User profile not found" });
+    }
 
-    // 1. Set up SSE headers
-    res.setHeader("Content-Type", "text/event-stream");
-    res.setHeader("Cache-Control", "no-cache");
-    res.setHeader("Connection", "keep-alive");
-    res.flushHeaders();
+    const memberships = evaluateUserMemberships(user);
+    if (!memberships.hasAnyPlus) {
+      return res.status(403).json({
+        error:
+          "AI Assistant is included with Guest Plus and Host Plus memberships. Upgrade to unlock AI assistance across Vacation Marketplace.",
+        code: "PLUS_MEMBERSHIP_REQUIRED",
+        requiredPlans: ["GUEST_PLUS", "HOST_PLUS"],
+        upgradeUrl: "/account/subscription",
+      });
+    }
 
+    const { message } = req.body as z.infer<typeof streamChatSchema>;
+    let { sessionId } = req.body as z.infer<typeof streamChatSchema>;
+
+    // 1. Verify ownership of an existing session (or create a new one) BEFORE starting SSE
     try {
-      // 2. Create or verify session ownership
-      if (!sessionId) {
+      if (sessionId) {
+        const [existingSession] = await db
+          .select({ id: aiChatSessions.id })
+          .from(aiChatSessions)
+          .where(
+            and(
+              eq(aiChatSessions.id, sessionId),
+              eq(aiChatSessions.userId, user.id)
+            )
+          )
+          .limit(1);
+
+        if (!existingSession) {
+          return res.status(404).json({ error: "AI chat session not found" });
+        }
+      } else {
         const [created] = await db
           .insert(aiChatSessions)
           .values({ userId: user.id, title: message.slice(0, 60) })
@@ -57,6 +82,17 @@ router.post(
         }
         sessionId = created.id;
       }
+    } catch (err) {
+      return next(err);
+    }
+
+    // 2. Set up SSE headers
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders();
+
+    try {
       sendSse(res, "session", { sessionId });
 
       // 3. Persist incoming user message
@@ -82,7 +118,13 @@ router.post(
         }));
 
       const tools = [{ functionDeclarations: getToolsForUser(user) }];
-      const systemInstruction = `You are The Coop AI Assistant. Help ${user.firstName} (role: ${user.role}, tier: ${user.tier}) with short-term rentals, bookings, listings, ads, and platform rules. Always consult search_help_docs for policy/how-to questions.`;
+      const activePlans = [
+        memberships.hasGuestPlus ? "Guest Plus" : null,
+        memberships.hasHostPlus ? "Host Plus" : null,
+      ]
+        .filter(Boolean)
+        .join(" & ");
+      const systemInstruction = `You are the Vacation Marketplace AI Assistant. Help ${user.firstName} (role: ${user.role}, memberships: ${activePlans || user.tier}) with short-term rentals, bookings, listings, ads, and platform rules. Always consult search_help_docs for policy/how-to questions.`;
 
       // 5. Agentic streaming loop
       let continueLoop = true;
@@ -188,6 +230,16 @@ router.post(
   async (req: AuthenticatedRequest, res, next) => {
     try {
       const user = req.currentUser!;
+      const memberships = evaluateUserMemberships(user);
+      if (!memberships.hasAnyPlus) {
+        return res.status(403).json({
+          error:
+            "AI Assistant is included with Guest Plus and Host Plus memberships. Upgrade to continue.",
+          code: "PLUS_MEMBERSHIP_REQUIRED",
+          requiredPlans: ["GUEST_PLUS", "HOST_PLUS"],
+          upgradeUrl: "/account/subscription",
+        });
+      }
       const { messageId, approved } = req.body;
 
       const [toolMsg] = await db

@@ -52,4 +52,9 @@ Runs the test suite.
 
 Deploy the `dist/client` folder to any static host provider (netlify, surge, now, etc.)
 
+For the Cloud Run Docker deployment, set `VITE_API_URL` as a Cloud Run service
+environment variable. The container writes it to runtime configuration when it
+starts, so the same frontend image can use a different API URL per environment.
+Locally, Vite reads `VITE_API_URL` from `.env` when running `npm run dev`.
+
 ## This project was created with the [Solid CLI](https://github.com/solidjs-community/solid-cli)

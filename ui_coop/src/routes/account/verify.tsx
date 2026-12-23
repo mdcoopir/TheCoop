@@ -1,76 +1,403 @@
+import { getApiBaseUrl } from "~/lib/api-config";
 import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 import { Title } from "@solidjs/meta";
 import {
   Mail,
   Smartphone,
-  UserCheck,
   CheckCircle2,
   Send,
   RefreshCw,
   ShieldCheck,
   ArrowRight,
+  MapPin,
+  Compass,
 } from "@lucide/solid";
 import {
+  PhoneAuthProvider,
   RecaptchaVerifier,
   linkWithPhoneNumber,
   sendEmailVerification,
+  updatePhoneNumber,
+  verifyBeforeUpdateEmail,
   type ConfirmationResult,
 } from "firebase/auth";
 import { getClientAuth } from "~/lib/firebase";
 import { useAuth } from "~/lib/auth-context";
+import {
+  isLookupReadyPostalCode,
+  lookupPropertyAddress,
+  type AddressSuggestion,
+} from "~/lib/address-lookup";
+import StreetAddressAutocomplete from "~/components/forms/StreetAddressAutocomplete";
+import VacationExperiencePicker from "~/components/experiences/VacationExperiencePicker";
+import ChangePasswordCard from "~/components/account/ChangePasswordCard";
+import { ActionLabel } from "~/components/ui/ActionLabel";
+import { createActionFeedback } from "~/lib/action-feedback";
+import {
+  MAX_VACATION_EXPERIENCES,
+  fetchUserExperienceRecommendations,
+  loadVacationExperiencesCatalog,
+  type PublicVacationExperience,
+  type RecommendedUserExperiences,
+} from "~/lib/vacation-experiences";
 
-type AccountRole = "TENANT" | "LANDLORD" | "BOTH";
+type AccountRole = "GUEST" | "HOST" | "BOTH";
+type PhoneVerification =
+  | { mode: "link"; confirmation: ConfirmationResult }
+  | { mode: "update"; verificationId: string };
+
+const optionalText = (value: string) => value.trim() || null;
+
+function calculateAgeFromBirthDate(birthDateIso: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthDateIso.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const now = new Date();
+  let age = now.getFullYear() - year;
+  const nowMonth = now.getMonth() + 1;
+  const nowDay = now.getDate();
+  if (nowMonth < month || (nowMonth === month && nowDay < day)) {
+    age -= 1;
+  }
+  return age >= 0 && age <= 130 ? age : null;
+}
+
+function getBirthDateBounds() {
+  const now = new Date();
+  const maxDate = new Date(now.getFullYear() - 18, now.getMonth(), now.getDate());
+  const minDate = new Date(now.getFullYear() - 120, now.getMonth(), now.getDate());
+  const toIso = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return { min: toIso(minDate), max: toIso(maxDate) };
+}
+
+function normalizePhoneToE164(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("+")) {
+    const cleaned = `+${trimmed.slice(1).replace(/\D/g, "")}`;
+    return /^\+[1-9]\d{7,14}$/.test(cleaned) ? cleaned : null;
+  }
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length === 10) {
+    return `+1${digits}`;
+  }
+  if (digits.length === 11 && digits.startsWith("1")) {
+    return `+${digits}`;
+  }
+  return null;
+}
+
+function mapSmsError(err: unknown): string {
+  const code =
+    typeof err === "object" && err !== null && "code" in err
+      ? String((err as { code?: unknown }).code ?? "")
+      : "";
+  switch (code) {
+    case "auth/too-many-requests":
+      return "Too many SMS verification attempts for this phone number or device. Please wait before trying again or use a different phone number. (auth/too-many-requests)";
+    case "auth/credential-already-in-use":
+    case "auth/account-exists-with-different-credential":
+      return "This phone number is already linked to another account. Please use a different phone number or sign in to that account. (auth/credential-already-in-use)";
+    case "auth/provider-already-linked":
+      return "A phone number is already linked to this account. Refresh the page and try updating it again. (auth/provider-already-linked)";
+    case "auth/invalid-phone-number":
+      return "Please enter a valid US phone number (for example, 480-555-0199 or +14805550199). (auth/invalid-phone-number)";
+    case "auth/quota-exceeded":
+      return "The SMS verification quota for this project has been exceeded. Please try again later. (auth/quota-exceeded)";
+    case "auth/captcha-check-failed":
+    case "auth/missing-client-identifier":
+      return "reCAPTCHA verification failed. Please disable any ad or script blockers for this site and try again. (auth/captcha-check-failed)";
+    case "auth/unauthorized-domain":
+      return "This domain is not authorized for SMS verification in Firebase Authentication. (auth/unauthorized-domain)";
+    case "auth/operation-not-allowed":
+      return "SMS phone verification is not enabled for this region or project. Currently only US (+1) phone numbers are enabled. (auth/operation-not-allowed)";
+    case "auth/requires-recent-login":
+      return "For security, please sign out and sign back in before changing your verified phone number. (auth/requires-recent-login)";
+    case "auth/invalid-verification-code":
+      return "That 6-digit code is incorrect. Please check the text message and try again. (auth/invalid-verification-code)";
+    case "auth/code-expired":
+      return "That verification code expired. Click Resend Code to get a new 6-digit SMS. (auth/code-expired)";
+    default:
+      return err instanceof Error
+        ? err.message
+        : "Failed to send SMS verification code. Please try again.";
+  }
+}
 
 export default function AccountVerifyPage() {
-  const { user, firebaseUser, loading, getIdToken, refreshProfile } = useAuth();
+  const { user, firebaseUser, impersonation, loading, getIdToken, refreshProfile } = useAuth();
+  const isImpersonating = () => Boolean(impersonation()?.active);
 
   // Step 1: Email Verification State
   const [emailSending, setEmailSending] = createSignal(false);
   const [emailChecking, setEmailChecking] = createSignal(false);
-  const [emailVerifiedLocal, setEmailVerifiedLocal] = createSignal(false);
 
   // Step 2: SMS OTP Phone Verification State
-  const [phoneInput, setPhoneInput] = createSignal("+1");
+  const [phoneInput, setPhoneInput] = createSignal("");
   const [otpCode, setOtpCode] = createSignal("");
-  const [confirmationResult, setConfirmationResult] = createSignal<ConfirmationResult | null>(null);
+  const [phoneVerification, setPhoneVerification] = createSignal<PhoneVerification | null>(null);
   const [smsSending, setSmsSending] = createSignal(false);
   const [smsVerifying, setSmsVerifying] = createSignal(false);
-  const [phoneVerifiedLocal, setPhoneVerifiedLocal] = createSignal(false);
 
   // Step 3: Profile Onboarding / Sync State
   const [firstName, setFirstName] = createSignal("");
   const [lastName, setLastName] = createSignal("");
-  const [role, setRole] = createSignal<AccountRole>("TENANT");
+  const [role, setRole] = createSignal<AccountRole>("GUEST");
+  const [emailInput, setEmailInput] = createSignal("");
+  const [emailVerifiedFor, setEmailVerifiedFor] = createSignal("");
+  const [phoneVerifiedFor, setPhoneVerifiedFor] = createSignal("");
+  const [addressLine1, setAddressLine1] = createSignal("");
+  const [addressLine2, setAddressLine2] = createSignal("");
+  const [city, setCity] = createSignal("");
+  const [stateProvince, setStateProvince] = createSignal("");
+  const [postalCode, setPostalCode] = createSignal("");
+  const [countryCode, setCountryCode] = createSignal("");
+  const [lookingUpAddress, setLookingUpAddress] = createSignal(false);
+  const [addressLookupNote, setAddressLookupNote] = createSignal<string | null>(null);
+  const [addressUserEdited, setAddressUserEdited] = createSignal(false);
+  let lastAutoLookupKey = "";
+
+  const handleSelectProfileAddressSuggestion = (suggestion: AddressSuggestion) => {
+    setAddressLine1(suggestion.addressLine1);
+    setCity(suggestion.city);
+    setStateProvince(suggestion.stateProvince);
+    if (suggestion.postalCode) setPostalCode(suggestion.postalCode);
+    if (suggestion.countryCode) setCountryCode(suggestion.countryCode);
+    lastAutoLookupKey = `${suggestion.addressLine1.trim().toLowerCase()}|${(
+      suggestion.postalCode || postalCode()
+    )
+      .trim()
+      .toLowerCase()}|${(suggestion.countryCode || countryCode() || "US").trim().toUpperCase()}`;
+    setAddressLookupNote(
+      `Autofilled ${suggestion.addressLine1}, ${suggestion.city}, ${suggestion.stateProvince}.`
+    );
+  };
+
+  const runProfileAddressLookup = async (force = false, signal?: AbortSignal) => {
+    const zip = postalCode().trim();
+    const cc = countryCode().trim().toUpperCase() || "US";
+    const street = addressLine1().trim();
+    if (!isLookupReadyPostalCode(zip, cc)) {
+      if (force) {
+        setAddressLookupNote("Enter a valid 5-digit ZIP / postal code to derive city and state.");
+      }
+      return;
+    }
+
+    const key = `${street.toLowerCase()}|${zip.toLowerCase()}|${cc}`;
+    if (!force && key === lastAutoLookupKey) return;
+    lastAutoLookupKey = key;
+
+    setLookingUpAddress(true);
+    setAddressLookupNote(null);
+    try {
+      const token = await getIdToken();
+      const resolved = await lookupPropertyAddress({
+        addressLine1: street,
+        postalCode: zip,
+        countryCode: cc,
+        token,
+        ...(signal ? { signal } : {}),
+      });
+      if (!resolved) {
+        if (force) {
+          setAddressLookupNote("Could not find a matching city/state for that ZIP code.");
+        }
+        return;
+      }
+      setCity(resolved.city);
+      setStateProvince(resolved.stateProvince);
+      if (!countryCode().trim() && resolved.countryCode) {
+        setCountryCode(resolved.countryCode);
+      }
+      setAddressLookupNote(
+        `Derived ${resolved.city}, ${resolved.stateProvince} from your address and ZIP.`
+      );
+      if (force) actionFb.markDone("address");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (force) {
+        setAddressLookupNote("Address lookup failed right now. You can enter city and state manually.");
+      }
+    } finally {
+      setLookingUpAddress(false);
+    }
+  };
+
+  createEffect(
+    () => ({
+      street: addressLine1().trim(),
+      zip: postalCode().trim(),
+      cc: countryCode().trim().toUpperCase() || "US",
+      edited: addressUserEdited(),
+      hasFbUser: Boolean(firebaseUser()),
+    }),
+    ({ street, zip, cc, edited, hasFbUser }) => {
+      if (typeof window === "undefined" || !hasFbUser || !edited) return;
+      if (!isLookupReadyPostalCode(zip, cc)) return;
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => {
+        void runProfileAddressLookup(false, controller.signal);
+      }, street ? 350 : 250);
+
+      return () => {
+        window.clearTimeout(timer);
+        controller.abort();
+      };
+    }
+  );
+  const [birthDateInput, setBirthDateInput] = createSignal("");
+  const birthDateBounds = getBirthDateBounds();
+  const [experienceCatalog, setExperienceCatalog] = createSignal<PublicVacationExperience[]>([]);
+  const [recommendedExperiences, setRecommendedExperiences] =
+    createSignal<RecommendedUserExperiences | null>(null);
+  const [selectedExperiences, setSelectedExperiences] = createSignal<string[]>([]);
+  const [hasCustomExperiences, setHasCustomExperiences] = createSignal(false);
+  const [emailNotificationsEnabled, setEmailNotificationsEnabled] = createSignal(true);
+  const [smsNotificationsEnabled, setSmsNotificationsEnabled] = createSignal(true);
+  const [experiencesInitialized, setExperiencesInitialized] = createSignal(false);
   const [syncing, setSyncing] = createSignal(false);
+  const actionFb = createActionFeedback();
 
   // Shared Status Banners
   const [feedback, setFeedback] = createSignal<{ type: "success" | "error"; text: string } | null>(
     null
   );
+  const [smsFeedback, setSmsFeedback] = createSignal<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
   let recaptchaContainerRef: HTMLDivElement | undefined;
   let recaptchaVerifier: RecaptchaVerifier | null = null;
 
   // Populate initial state from Firebase & existing PostgreSQL profile
   createEffect(
-    () => ({ fb: firebaseUser(), profile: user() }),
-    ({ fb, profile }) => {
-      if (fb) {
-        setEmailVerifiedLocal(fb.emailVerified);
+    () => ({ fb: firebaseUser(), profile: user(), imp: isImpersonating() }),
+    ({ fb, profile, imp }) => {
+      if (imp && profile) {
+        setEmailInput(profile.email);
+        if (profile.emailVerified) setEmailVerifiedFor(profile.email);
+        setPhoneInput(profile.phoneNumber);
+        if (profile.phoneVerified) setPhoneVerifiedFor(profile.phoneNumber);
+      } else if (fb) {
+        if (fb.email && !emailInput()) setEmailInput(fb.email);
+        if (fb.emailVerified && fb.email) setEmailVerifiedFor(fb.email);
         if (fb.phoneNumber) {
-          setPhoneInput(fb.phoneNumber);
-          setPhoneVerifiedLocal(true);
+          if (!phoneInput()) setPhoneInput(fb.phoneNumber);
+          setPhoneVerifiedFor(fb.phoneNumber);
         }
       }
       if (profile) {
         if (!firstName()) setFirstName(profile.firstName);
         if (!lastName()) setLastName(profile.lastName);
         if (profile.role !== "ADMIN") setRole(profile.role);
-        if (profile.emailVerified) setEmailVerifiedLocal(true);
-        if (profile.phoneVerified) setPhoneVerifiedLocal(true);
+        if (!addressLine1()) setAddressLine1(profile.addressLine1 ?? "");
+        if (!addressLine2()) setAddressLine2(profile.addressLine2 ?? "");
+        if (!city()) setCity(profile.city ?? "");
+        if (!stateProvince()) setStateProvince(profile.stateProvince ?? "");
+        if (!postalCode()) setPostalCode(profile.postalCode ?? "");
+        if (!countryCode()) setCountryCode(profile.countryCode ?? "");
+        if (!birthDateInput() && profile.birthDate) {
+          setBirthDateInput(profile.birthDate.slice(0, 10));
+        }
+        if (!experiencesInitialized()) {
+          setExperiencesInitialized(true);
+          if (profile.vacationExperiences && profile.vacationExperiences.length > 0) {
+            setSelectedExperiences(profile.vacationExperiences);
+            setHasCustomExperiences(true);
+          } else if (profile.effectiveVacationExperiences?.slugs?.length) {
+            setSelectedExperiences(profile.effectiveVacationExperiences.slugs);
+            setHasCustomExperiences(false);
+          }
+          if (profile.recommendedVacationExperiences) {
+            setRecommendedExperiences(profile.recommendedVacationExperiences);
+          }
+          setEmailNotificationsEnabled(profile.emailNotificationsEnabled ?? true);
+          setSmsNotificationsEnabled(profile.smsNotificationsEnabled ?? true);
+        }
       }
     }
   );
+
+  createEffect(
+    () => true,
+    () => {
+      void loadVacationExperiencesCatalog()
+        .then(setExperienceCatalog)
+        .catch(() => {
+          // Ignore catalog load errors
+        });
+    }
+  );
+
+  const calculatedAge = () => {
+    const raw = birthDateInput().trim();
+    if (!raw) return user()?.age ?? null;
+    return calculateAgeFromBirthDate(raw);
+  };
+
+  const parsedAge = () => {
+    const n = calculatedAge();
+    return n !== null && n >= 18 && n <= 120 ? n : null;
+  };
+
+  createEffect(
+    () => ({
+      age: parsedAge(),
+      city: city().trim(),
+      state: stateProvince().trim(),
+      postalCode: postalCode().trim(),
+    }),
+    ({ age, city: c, state: s, postalCode: pc }) => {
+      if (typeof window === "undefined") return;
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => {
+        void fetchUserExperienceRecommendations(
+          { age, city: c, state: s, postalCode: pc },
+          controller.signal
+        )
+          .then((rec) => {
+            setRecommendedExperiences(rec);
+            if (!hasCustomExperiences()) {
+              setSelectedExperiences(rec.slugs);
+            }
+          })
+          .catch(() => {
+            // Ignore aborted or failed recommendation lookups
+          });
+      }, 250);
+
+      return () => {
+        window.clearTimeout(timer);
+        controller.abort();
+      };
+    }
+  );
+
+  const handleExperienceSelectionChange = (next: string[]) => {
+    setSelectedExperiences(next);
+    setHasCustomExperiences(next.length > 0);
+  };
+
+  const handleUseRecommendedDefaults = () => {
+    const rec = recommendedExperiences();
+    setHasCustomExperiences(false);
+    if (rec) {
+      setSelectedExperiences(rec.slugs);
+    }
+  };
 
   onCleanup(() => {
     if (recaptchaVerifier) {
@@ -79,8 +406,13 @@ export default function AccountVerifyPage() {
     }
   });
 
-  const isEmailDone = () => emailVerifiedLocal() || Boolean(user()?.emailVerified);
-  const isPhoneDone = () => phoneVerifiedLocal() || Boolean(user()?.phoneVerified);
+  const isEmailDone = () => Boolean(emailVerifiedFor()) && emailVerifiedFor() === emailInput().trim();
+  const isPhoneDone = () => {
+    const verified = phoneVerifiedFor();
+    if (!verified) return false;
+    const normalized = normalizePhoneToE164(phoneInput()) ?? phoneInput().trim();
+    return verified === normalized;
+  };
 
   // =========================================================================
   // STEP 1 HANDLERS: EMAIL VERIFICATION
@@ -88,16 +420,29 @@ export default function AccountVerifyPage() {
   const handleSendEmailVerification = async () => {
     const fb = firebaseUser();
     if (!fb) return;
+    const targetEmail = emailInput().trim();
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      setFeedback({ type: "error", text: "Enter a valid email address." });
+      return;
+    }
 
     setEmailSending(true);
     setFeedback(null);
     try {
-      await sendEmailVerification(fb, {
-        url: `${window.location.origin}/account/verify`,
-      });
+      if (targetEmail === fb.email) {
+        await sendEmailVerification(fb, {
+          url: `${window.location.origin}/account/verify`,
+        });
+      } else {
+        await verifyBeforeUpdateEmail(fb, targetEmail, {
+          url: `${window.location.origin}/account/verify`,
+        });
+      }
+      actionFb.markDone("emailSend");
       setFeedback({
         type: "success",
-        text: `Verification link sent to ${fb.email}. Check your inbox and click "I've Clicked the Link" once confirmed.`,
+        text: `Verification link sent to ${targetEmail}. Follow the link, then refresh the status here.`,
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to send verification email.";
@@ -115,14 +460,26 @@ export default function AccountVerifyPage() {
     setFeedback(null);
     try {
       await fb.reload();
-      await fb.getIdToken(true);
-      if (fb.emailVerified) {
-        setEmailVerifiedLocal(true);
-        setFeedback({ type: "success", text: "Email address verified!" });
+      const currentFb = getClientAuth().currentUser;
+      if (!currentFb) throw new Error("Your session expired. Please sign in again.");
+      await currentFb.getIdToken(true);
+
+      if (currentFb.email === emailInput().trim() && currentFb.emailVerified && currentFb.email) {
+        setEmailVerifiedFor(currentFb.email);
+        actionFb.markDone("emailCheck");
+        if (currentFb.phoneNumber) {
+          await saveProfileRecord(true);
+          setFeedback({ type: "success", text: "Email verified and your profile has been updated." });
+        } else {
+          setFeedback({
+            type: "success",
+            text: "Email verified. Verify a phone number to sync your contact details.",
+          });
+        }
       } else {
         setFeedback({
           type: "error",
-          text: "Email is not verified yet. Please click the link in your inbox first.",
+          text: "The email change is not complete yet. Follow the link sent to the address shown above, then refresh status.",
         });
       }
     } catch (err: unknown) {
@@ -136,73 +493,127 @@ export default function AccountVerifyPage() {
   // =========================================================================
   // STEP 2 HANDLERS: SMS OTP PHONE VERIFICATION
   // =========================================================================
-  const ensureRecaptcha = (): RecaptchaVerifier => {
-    if (recaptchaVerifier) return recaptchaVerifier;
+  const resetRecaptcha = () => {
+    if (recaptchaVerifier) {
+      try {
+        recaptchaVerifier.clear();
+      } catch {
+        // Ignore cleanup errors if DOM node was already removed
+      }
+      recaptchaVerifier = null;
+    }
+    if (recaptchaContainerRef) {
+      recaptchaContainerRef.innerHTML = "";
+    }
+  };
+
+  const createFreshRecaptcha = async (): Promise<RecaptchaVerifier> => {
     if (!recaptchaContainerRef) {
       throw new Error("reCAPTCHA container not mounted");
     }
+    resetRecaptcha();
+
+    // Always mount RecaptchaVerifier on a fresh child node so retries never reuse a consumed widget
+    const mountNode = document.createElement("div");
+    recaptchaContainerRef.appendChild(mountNode);
 
     const auth = getClientAuth();
-    recaptchaVerifier = new RecaptchaVerifier(auth, recaptchaContainerRef, {
+    const verifier = new RecaptchaVerifier(auth, mountNode, {
       size: "invisible",
     });
-    return recaptchaVerifier;
+    recaptchaVerifier = verifier;
+    await verifier.render();
+    return verifier;
   };
 
-  const handleSendSmsOtp = async (e: Event) => {
-    e.preventDefault();
+  const sendSmsCode = async () => {
     const fb = firebaseUser();
     if (!fb) return;
 
-    const formattedPhone = phoneInput().trim();
-    if (!/^\+[1-9]\d{7,14}$/.test(formattedPhone)) {
-      setFeedback({
-        type: "error",
-        text: "Enter your phone number in international E.164 format (e.g. +14805550199).",
-      });
+    const formattedPhone = normalizePhoneToE164(phoneInput());
+    if (!formattedPhone) {
+      const msg = "Enter a valid phone number (e.g. 480-555-0199 or +14805550199).";
+      setSmsFeedback({ type: "error", text: msg });
+      setFeedback({ type: "error", text: msg });
       return;
     }
 
+    setPhoneInput(formattedPhone);
     setSmsSending(true);
+    setSmsFeedback(null);
     setFeedback(null);
     try {
-      const verifier = ensureRecaptcha();
-      const result = await linkWithPhoneNumber(fb, formattedPhone, verifier);
-      setConfirmationResult(result);
-      setFeedback({
-        type: "success",
-        text: `6-digit SMS verification code sent to ${formattedPhone}.`,
-      });
-    } catch (err: unknown) {
-      if (recaptchaVerifier) {
-        recaptchaVerifier.clear();
-        recaptchaVerifier = null;
+      const verifier = await createFreshRecaptcha();
+      if (fb.phoneNumber) {
+        const provider = new PhoneAuthProvider(getClientAuth());
+        const verificationId = await provider.verifyPhoneNumber(formattedPhone, verifier);
+        setPhoneVerification({ mode: "update", verificationId });
+      } else {
+        const confirmation = await linkWithPhoneNumber(fb, formattedPhone, verifier);
+        setPhoneVerification({ mode: "link", confirmation });
       }
-      const msg = err instanceof Error ? err.message : "Failed to send SMS verification code.";
+      actionFb.markDone("smsSend");
+      const successMsg = `6-digit SMS verification code sent to ${formattedPhone}. Enter the code below.`;
+      setSmsFeedback({ type: "success", text: successMsg });
+      setFeedback({ type: "success", text: successMsg });
+    } catch (err: unknown) {
+      resetRecaptcha();
+      const msg = mapSmsError(err);
+      setSmsFeedback({ type: "error", text: msg });
       setFeedback({ type: "error", text: msg });
     } finally {
       setSmsSending(false);
     }
   };
 
+  const handleSendSmsOtp = async (e: Event) => {
+    e.preventDefault();
+    await sendSmsCode();
+  };
+
   const handleConfirmSmsOtp = async (e: Event) => {
     e.preventDefault();
-    const pending = confirmationResult();
+    const pending = phoneVerification();
     const fb = firebaseUser();
     if (!pending || !fb) return;
 
     setSmsVerifying(true);
+    setSmsFeedback(null);
     setFeedback(null);
     try {
-      await pending.confirm(otpCode().trim());
-      await fb.reload();
-      await fb.getIdToken(true);
-      setPhoneVerifiedLocal(true);
-      setConfirmationResult(null);
+      if (pending.mode === "link") {
+        await pending.confirmation.confirm(otpCode().trim());
+      } else {
+        const credential = PhoneAuthProvider.credential(pending.verificationId, otpCode().trim());
+        await updatePhoneNumber(fb, credential);
+      }
+      const currentFb = getClientAuth().currentUser;
+      if (!currentFb) throw new Error("Your session expired. Please sign in again.");
+      await currentFb.reload();
+      await currentFb.getIdToken(true);
+      if (currentFb.phoneNumber) {
+        setPhoneInput(currentFb.phoneNumber);
+        setPhoneVerifiedFor(currentFb.phoneNumber);
+      }
+      setPhoneVerification(null);
       setOtpCode("");
-      setFeedback({ type: "success", text: "Phone number verified via SMS!" });
+      resetRecaptcha();
+      actionFb.markDone("smsConfirm");
+
+      const hasNames = Boolean(firstName().trim() && lastName().trim());
+      if (user() || hasNames) {
+        await saveProfileRecord(true);
+        const msg = "Phone number verified and your profile has been updated.";
+        setSmsFeedback({ type: "success", text: msg });
+        setFeedback({ type: "success", text: msg });
+      } else {
+        const msg = "Phone number verified! Fill in your first and last name below, then click Save Profile.";
+        setSmsFeedback({ type: "success", text: msg });
+        setFeedback({ type: "success", text: msg });
+      }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Invalid or expired 6-digit code.";
+      const msg = mapSmsError(err);
+      setSmsFeedback({ type: "error", text: msg });
       setFeedback({ type: "error", text: msg });
     } finally {
       setSmsVerifying(false);
@@ -212,41 +623,63 @@ export default function AccountVerifyPage() {
   // =========================================================================
   // STEP 3 HANDLER: SYNC PROFILE & VERIFICATION TIMESTAMPS TO CLOUD SQL
   // =========================================================================
-  const handleSyncProfile = async (e: Event) => {
+  const saveProfileRecord = async (syncVerifiedContacts: boolean) => {
+    const token = await getIdToken(true);
+    const isExistingProfile = Boolean(user());
+    const shouldSync = !isImpersonating() && syncVerifiedContacts && isPhoneDone();
+    const normalizedCountryCode = optionalText(countryCode());
+    const endpoint = isExistingProfile && !shouldSync ? "/api/users/me" : "/api/users/sync";
+    const method = isExistingProfile && !shouldSync ? "PATCH" : "POST";
+    const birthDateVal = optionalText(birthDateInput());
+    if (birthDateVal) {
+      const checkAge = calculateAgeFromBirthDate(birthDateVal);
+      if (checkAge === null || checkAge < 18 || checkAge > 120) {
+        throw new Error("Please enter a valid birth date (you must be at least 18 years old).");
+      }
+    }
+    const body = {
+      firstName: firstName().trim(),
+      lastName: lastName().trim(),
+      role: role(),
+      birthDate: birthDateVal,
+      addressLine1: optionalText(addressLine1()),
+      addressLine2: optionalText(addressLine2()),
+      city: optionalText(city()),
+      stateProvince: optionalText(stateProvince()),
+      postalCode: optionalText(postalCode()),
+      countryCode: normalizedCountryCode?.toUpperCase() ?? null,
+      vacationExperiences: hasCustomExperiences() ? selectedExperiences() : null,
+      emailNotificationsEnabled: emailNotificationsEnabled(),
+      smsNotificationsEnabled: smsNotificationsEnabled(),
+    };
+
+    const res = await fetch(`${getApiBaseUrl()}${endpoint}`, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Failed to save account profile.");
+    }
+    await refreshProfile();
+  };
+
+  const handleSaveProfile = async (e: Event) => {
     e.preventDefault();
     setSyncing(true);
     setFeedback(null);
 
     try {
-      // Force-refresh token so backend sees updated GCP Identity Platform claims
-      const token = await getIdToken(true);
-
-      const res = await fetch(`${import.meta.env.VITE_API_URL}/api/users/sync`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          firstName: firstName().trim(),
-          lastName: lastName().trim(),
-          role: role(),
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setFeedback({ type: "error", text: data.error || "Failed to sync account profile." });
-        return;
-      }
-
-      await refreshProfile();
-      setFeedback({
-        type: "success",
-        text: "Your account is verified and synced! You can now book stays, list properties, and run ads.",
-      });
-    } catch {
-      setFeedback({ type: "error", text: "Network error while saving your verified profile." });
+      await saveProfileRecord(true);
+      actionFb.markDone("saveProfile");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Network error while saving your profile.";
+      setFeedback({ type: "error", text: msg });
     } finally {
       setSyncing(false);
     }
@@ -254,18 +687,18 @@ export default function AccountVerifyPage() {
 
   return (
     <main class="max-w-3xl mx-auto px-4 py-8 space-y-6">
-      <Title>Account Verification & Setup | The Coop</Title>
+      <Title>Profile & ID Verification | Vacation Marketplace</Title>
 
       {/* Invisible reCAPTCHA mount node for GCP Identity Platform SMS OTP */}
-      <div ref={recaptchaContainerRef} />
+      <div ref={(element) => (recaptchaContainerRef = element)} />
 
       <div class="space-y-1">
         <h1 class="text-2xl font-bold flex items-center gap-2">
-          <ShieldCheck class="w-6 h-6 text-primary" /> Identity Verification & Profile Setup
+          <ShieldCheck class="w-6 h-6 text-primary" /> Profile & ID Verification
         </h1>
         <p class="text-sm opacity-75">
-          Complete email and SMS verification to unlock bookings, property listings, and ad
-          campaigns.
+          Update your name, contact information, address, and how you plan to use the site,
+          and verify your email and phone number.
         </p>
       </div>
 
@@ -287,7 +720,7 @@ export default function AccountVerifyPage() {
             <div class="card bg-base-200 p-8 text-center space-y-3">
               <p class="font-semibold">Sign in required</p>
               <p class="text-sm opacity-75">
-                Please log in or create an account before verifying your identity.
+                Please log in or create an account before completing Profile & ID Verification.
               </p>
               <div>
                 <a href="/login" class="btn btn-primary btn-sm">
@@ -297,8 +730,18 @@ export default function AccountVerifyPage() {
             </div>
           }
         >
-          {(fb) => (
-            <div class="space-y-5">
+          <div class="space-y-5">
+              <Show when={isImpersonating()}>
+                <div class="alert alert-info text-xs py-2.5">
+                  <span>
+                    Admin impersonation active: sign-in email, SMS OTP verification, and password
+                    belong to this user&apos;s Firebase account and cannot be modified while
+                    impersonating. You can still view and update their profile details below.
+                  </span>
+                </div>
+              </Show>
+
+              <Show when={!isImpersonating()}>
               {/* ========================================================= */}
               {/* STEP 1: EMAIL VERIFICATION                                */}
               {/* ========================================================= */}
@@ -309,8 +752,8 @@ export default function AccountVerifyPage() {
                       <Mail class="w-5 h-5" />
                     </div>
                     <div>
-                      <h2 class="font-bold text-base">1. Email Address Verification</h2>
-                      <p class="text-xs opacity-70">{fb().email}</p>
+                      <h2 class="font-bold text-base">Email Address</h2>
+                        <p class="text-xs opacity-70">Contact email. Changes are confirmed by email.</p>
                     </div>
                   </div>
 
@@ -324,32 +767,56 @@ export default function AccountVerifyPage() {
                   </Show>
                 </div>
 
+                <label class="form-control">
+                  <span class="label-text text-xs font-semibold mb-1">Email</span>
+                  <input
+                    type="email"
+                    class="input input-bordered input-sm w-full"
+                    value={emailInput()}
+                    onInput={(e) => setEmailInput(e.currentTarget.value)}
+                    autocomplete="email"
+                    required
+                  />
+                </label>
+
                 <Show when={!isEmailDone()}>
                   <div class="flex flex-wrap gap-2 pt-1">
                     <button
                       type="button"
-                      class="btn btn-primary btn-sm gap-1.5"
+                      class={`btn btn-sm gap-1.5 ${actionFb.isDone("emailSend") ? "btn-success" : "btn-primary"}`}
                       disabled={emailSending()}
                       onClick={() => void handleSendEmailVerification()}
                     >
-                      <Send class="w-3.5 h-3.5" />
-                      {emailSending() ? "Sending..." : "Send Verification Email"}
+                      <ActionLabel
+                        pending={emailSending()}
+                        done={actionFb.isDone("emailSend")}
+                        idle="Send Verification Link"
+                        pendingText="Sending..."
+                        doneText="Link Sent!"
+                        idleIcon={<Send class="w-3.5 h-3.5" />}
+                      />
                     </button>
                     <button
                       type="button"
-                      class="btn btn-outline btn-sm gap-1.5"
+                      class={`btn btn-sm gap-1.5 ${actionFb.isDone("emailCheck") ? "btn-success" : "btn-outline"}`}
                       disabled={emailChecking()}
                       onClick={() => void handleCheckEmailStatus()}
                     >
-                      <RefreshCw class="w-3.5 h-3.5" />
-                      {emailChecking() ? "Checking..." : "I've Clicked the Link"}
+                      <ActionLabel
+                        pending={emailChecking()}
+                        done={actionFb.isDone("emailCheck")}
+                        idle="I've Followed the Link"
+                        pendingText="Checking..."
+                        doneText="Verified!"
+                        idleIcon={<RefreshCw class="w-3.5 h-3.5" />}
+                      />
                     </button>
                   </div>
                 </Show>
               </section>
 
               {/* ========================================================= */}
-              {/* STEP 2: SMS OTP PHONE VERIFICATION                        */}
+              {/* PHONE VERIFICATION                                        */}
               {/* ========================================================= */}
               <section class="card bg-base-100 border border-base-300 shadow-sm p-5 space-y-3">
                 <div class="flex items-center justify-between">
@@ -358,9 +825,9 @@ export default function AccountVerifyPage() {
                       <Smartphone class="w-5 h-5" />
                     </div>
                     <div>
-                      <h2 class="font-bold text-base">2. Mobile Phone Verification (SMS OTP)</h2>
+                      <h2 class="font-bold text-base">Mobile Phone</h2>
                       <p class="text-xs opacity-70">
-                        {isPhoneDone() ? phoneInput() : "Required for host & guest security"}
+                        {isPhoneDone() ? "Contact phone verified by SMS" : "Contact phone. Changes are confirmed by SMS."}
                       </p>
                     </div>
                   </div>
@@ -375,73 +842,131 @@ export default function AccountVerifyPage() {
                   </Show>
                 </div>
 
-                <Show when={!isPhoneDone()}>
-                  <form onSubmit={handleSendSmsOtp} class="flex flex-wrap gap-2 pt-1">
-                    <input
-                      type="tel"
-                      placeholder="+14805550199"
-                      class="input input-bordered input-sm w-56"
-                      value={phoneInput()}
-                      onInput={(e) => setPhoneInput(e.currentTarget.value)}
+                <form onSubmit={handleSendSmsOtp} class="flex flex-wrap gap-2 pt-1">
+                  <input
+                    type="tel"
+                    placeholder="480-555-0199 or +14805550199"
+                    class="input input-bordered input-sm w-64"
+                    value={phoneInput()}
+                    onInput={(e) => {
+                      setPhoneInput(e.currentTarget.value);
+                      setSmsFeedback(null);
+                    }}
+                    disabled={smsSending()}
+                    autocomplete="tel"
+                    required
+                  />
+                  <Show when={!isPhoneDone()}>
+                    <button
+                      type="submit"
+                      class={`btn btn-sm gap-1.5 ${actionFb.isDone("smsSend") ? "btn-success" : "btn-primary"}`}
                       disabled={smsSending()}
+                    >
+                      <ActionLabel
+                        pending={smsSending()}
+                        done={actionFb.isDone("smsSend")}
+                        idle="Send SMS Code"
+                        pendingText="Sending Code..."
+                        doneText="Code Sent!"
+                      />
+                    </button>
+                  </Show>
+                </form>
+
+                <p class="text-[11px] opacity-65">
+                  US (+1) mobile numbers can be entered with or without dashes (e.g.{" "}
+                  <code>480-555-0199</code>). Each phone number can only be linked to one account.
+                </p>
+
+                <Show when={smsFeedback()}>
+                  {(msg) => (
+                    <div
+                      role="status"
+                      class={`alert py-2 px-3 text-xs ${
+                        msg().type === "success" ? "alert-success" : "alert-error"
+                      }`}
+                    >
+                      <span>{msg().text}</span>
+                    </div>
+                  )}
+                </Show>
+
+                <Show when={phoneVerification()}>
+                  <form
+                    onSubmit={handleConfirmSmsOtp}
+                    class="flex flex-wrap items-center gap-2 pt-2 border-t border-base-200"
+                  >
+                    <input
+                      type="text"
+                      inputmode="numeric"
+                      maxlength={6}
+                      placeholder="6-digit OTP"
+                      class="input input-bordered input-sm w-36 tracking-widest font-mono"
+                      value={otpCode()}
+                      onInput={(e) => setOtpCode(e.currentTarget.value)}
                       required
                     />
                     <button
                       type="submit"
-                      class="btn btn-primary btn-sm"
-                      disabled={smsSending()}
+                      class="btn btn-success btn-sm gap-1.5"
+                      disabled={smsVerifying() || otpCode().trim().length < 6}
                     >
-                      {smsSending() ? "Sending Code..." : "Send SMS Code"}
+                      <ActionLabel
+                        pending={smsVerifying()}
+                        done={actionFb.isDone("smsConfirm")}
+                        idle="Confirm Code"
+                        pendingText="Verifying..."
+                        doneText="Verified!"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      class={`btn btn-sm gap-1.5 ${actionFb.isDone("smsSend") ? "btn-success btn-outline" : "btn-ghost"}`}
+                      disabled={smsSending() || smsVerifying()}
+                      onClick={() => void sendSmsCode()}
+                    >
+                      <ActionLabel
+                        pending={smsSending()}
+                        done={actionFb.isDone("smsSend")}
+                        idle="Resend Code"
+                        pendingText="Resending..."
+                        doneText="Code Sent!"
+                      />
                     </button>
                   </form>
-
-                  <Show when={confirmationResult()}>
-                    <form
-                      onSubmit={handleConfirmSmsOtp}
-                      class="flex flex-wrap items-center gap-2 pt-2 border-t border-base-200"
-                    >
-                      <input
-                        type="text"
-                        inputmode="numeric"
-                        maxlength={6}
-                        placeholder="6-digit OTP"
-                        class="input input-bordered input-sm w-36 tracking-widest font-mono"
-                        value={otpCode()}
-                        onInput={(e) => setOtpCode(e.currentTarget.value)}
-                        required
-                      />
-                      <button
-                        type="submit"
-                        class="btn btn-success btn-sm"
-                        disabled={smsVerifying() || otpCode().trim().length < 6}
-                      >
-                        {smsVerifying() ? "Verifying..." : "Confirm Code"}
-                      </button>
-                    </form>
-                  </Show>
                 </Show>
               </section>
+              </Show>
 
               {/* ========================================================= */}
-              {/* STEP 3: PROFILE DETAILS & BACKEND DATABASE SYNC           */}
+              {/* PROFILE DETAILS                                          */}
               {/* ========================================================= */}
               <form
-                onSubmit={handleSyncProfile}
+                onSubmit={handleSaveProfile}
                 class="card bg-base-100 border border-base-300 shadow-sm p-5 space-y-4"
               >
                 <div class="flex items-center gap-2.5">
                   <div class="p-2 rounded-lg bg-primary/10 text-primary">
-                    <UserCheck class="w-5 h-5" />
+                    <MapPin class="w-5 h-5" />
                   </div>
                   <div>
-                    <h2 class="font-bold text-base">3. Complete & Sync Your Coop Profile</h2>
+                    <h2 class="font-bold text-base">Personal Information</h2>
                     <p class="text-xs opacity-70">
-                      Saves your verified credentials to your account record.
+                      Keep your name, birth date, address, and intended use of the site up to date.
                     </p>
                   </div>
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="rounded-box bg-primary/5 border border-primary/20 px-3.5 py-2.5 text-xs flex items-start gap-2">
+                  <Compass class="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                  <span>
+                    Your <strong>birth date</strong> and <strong>home address</strong> are used to
+                    automatically default your recommended vacation experiences (and are kept
+                    private).
+                  </span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <label class="form-control">
                     <span class="label-text text-xs font-semibold mb-1">First Name</span>
                     <input
@@ -463,45 +988,304 @@ export default function AccountVerifyPage() {
                       required
                     />
                   </label>
+
+                  <label class="form-control">
+                    <span class="label-text text-xs font-semibold mb-1">Birth Date (18+)</span>
+                    <input
+                      type="date"
+                      min={birthDateBounds.min}
+                      max={birthDateBounds.max}
+                      class="input input-bordered input-sm w-full"
+                      value={birthDateInput()}
+                      onInput={(e) => setBirthDateInput(e.currentTarget.value)}
+                      autocomplete="bday"
+                    />
+                    <Show when={birthDateInput().trim() && calculatedAge() !== null}>
+                      <span
+                        class={`text-[11px] mt-1 ${
+                          (calculatedAge() ?? 0) < 18 || (calculatedAge() ?? 0) > 120
+                            ? "text-error font-medium"
+                            : "opacity-70"
+                        }`}
+                      >
+                        {(calculatedAge() ?? 0) < 18
+                          ? `Age ${calculatedAge()} — you must be at least 18 years old`
+                          : `Calculated age: ${calculatedAge()}`}
+                      </span>
+                    </Show>
+                  </label>
+                </div>
+
+                <div class="space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-xs font-bold uppercase tracking-wide opacity-70">
+                      Home Address
+                    </span>
+                    <button
+                      type="button"
+                      class={`btn btn-xs gap-1 ${actionFb.isDone("address") ? "btn-success" : "btn-outline"}`}
+                      disabled={
+                        lookingUpAddress() ||
+                        !isLookupReadyPostalCode(postalCode(), countryCode() || "US")
+                      }
+                      onClick={() => void runProfileAddressLookup(true)}
+                    >
+                      <ActionLabel
+                        pending={lookingUpAddress()}
+                        done={actionFb.isDone("address")}
+                        idle="Derive City & State"
+                        pendingText="Deriving..."
+                        doneText="Derived!"
+                        idleIcon={<MapPin class="w-3 h-3" />}
+                      />
+                    </button>
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <label class="form-control">
+                      <span class="label-text text-xs font-semibold mb-1">ZIP / Postal code</span>
+                      <input
+                        type="text"
+                        placeholder="86336"
+                        class="input input-bordered input-sm w-full"
+                        value={postalCode()}
+                        onInput={(e) => {
+                          setPostalCode(e.currentTarget.value);
+                          setAddressUserEdited(true);
+                        }}
+                        autocomplete="postal-code"
+                      />
+                    </label>
+                    <label class="form-control sm:col-span-3">
+                      <span class="label-text text-xs font-semibold mb-1">
+                        Address line 1 (Enter ZIP first, then start typing to autofill)
+                      </span>
+                      <StreetAddressAutocomplete
+                        value={addressLine1()}
+                        postalCode={postalCode()}
+                        city={city()}
+                        stateProvince={stateProvince()}
+                        countryCode={countryCode() || "US"}
+                        getIdToken={getIdToken}
+                        enabled={Boolean(firebaseUser())}
+                        placeholder="Start typing street address..."
+                        autocomplete="address-line1"
+                        onInput={(val) => {
+                          setAddressLine1(val);
+                          setAddressUserEdited(true);
+                        }}
+                        onSelectSuggestion={handleSelectProfileAddressSuggestion}
+                      />
+                    </label>
+                  </div>
+
+                  <Show when={lookingUpAddress() || addressLookupNote()}>
+                    <p class="text-[11px] opacity-80 flex items-center gap-1.5" aria-live="polite">
+                      <Show when={lookingUpAddress()}>
+                        <span class="loading loading-spinner loading-xs text-primary" />
+                        <span>Deriving city and state from your address and ZIP...</span>
+                      </Show>
+                      <Show when={!lookingUpAddress() && addressLookupNote()}>
+                        <CheckCircle2 class="w-3.5 h-3.5 text-success shrink-0" />
+                        <span>{addressLookupNote()}</span>
+                      </Show>
+                    </p>
+                  </Show>
+
+                  <label class="form-control">
+                    <span class="label-text text-xs font-semibold mb-1">Address line 2 (optional)</span>
+                    <input
+                      type="text"
+                      class="input input-bordered input-sm w-full"
+                      value={addressLine2()}
+                      onInput={(e) => setAddressLine2(e.currentTarget.value)}
+                      autocomplete="address-line2"
+                    />
+                  </label>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <label class="form-control sm:col-span-2">
+                      <span class="label-text text-xs font-semibold mb-1">City</span>
+                      <input
+                        type="text"
+                        placeholder="Auto-filled from ZIP"
+                        class="input input-bordered input-sm w-full"
+                        value={city()}
+                        onInput={(e) => setCity(e.currentTarget.value)}
+                        autocomplete="address-level2"
+                      />
+                    </label>
+                    <label class="form-control">
+                      <span class="label-text text-xs font-semibold mb-1">State / Province</span>
+                      <input
+                        type="text"
+                        placeholder="AZ"
+                        class="input input-bordered input-sm w-full"
+                        value={stateProvince()}
+                        onInput={(e) => setStateProvince(e.currentTarget.value)}
+                        autocomplete="address-level1"
+                      />
+                    </label>
+                    <label class="form-control">
+                      <span class="label-text text-xs font-semibold mb-1">Country code</span>
+                      <input
+                        type="text"
+                        maxlength={2}
+                        pattern="[A-Za-z]{2}"
+                        placeholder="US"
+                        class="input input-bordered input-sm w-full uppercase"
+                        value={countryCode()}
+                        onInput={(e) => {
+                          setCountryCode(e.currentTarget.value.toUpperCase());
+                          setAddressUserEdited(true);
+                        }}
+                        autocomplete="country"
+                        title="Enter a two-letter country code."
+                      />
+                    </label>
+                  </div>
                 </div>
 
                 <label class="form-control">
                   <span class="label-text text-xs font-semibold mb-1">
-                    How do you plan to use The Coop?
+                    How do you plan to use Vacation Marketplace?
                   </span>
                   <select
                     class="select select-bordered select-sm w-full"
                     value={role()}
                     onChange={(e) => setRole(e.currentTarget.value as AccountRole)}
                   >
-                    <option value="TENANT">Book Stays (Tenant)</option>
-                    <option value="LANDLORD">List & Manage Rentals (Landlord)</option>
-                    <option value="BOTH">Both Book Stays & List Properties</option>
+                    <option value="GUEST">Book Stays (Guest)</option>
+                    <option value="HOST">List & Manage Rentals (Host)</option>
+                    <option value="BOTH">Book Stays & Host Properties</option>
                   </select>
                 </label>
+
+                {/* TOP 7 VACATION EXPERIENCES */}
+                <div class="pt-4 border-t border-base-200 space-y-3">
+                  <div class="flex flex-wrap items-start justify-between gap-2">
+                    <div class="flex items-start gap-2.5">
+                      <div class="p-2 rounded-lg bg-primary/10 text-primary shrink-0">
+                        <Compass class="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h3 class="font-bold text-base">
+                          Your Top {MAX_VACATION_EXPERIENCES} Vacation Experiences
+                        </h3>
+                        <p class="text-xs opacity-70">
+                          These {MAX_VACATION_EXPERIENCES} experiences appear in your scrolling
+                          carousel on the Search page. By default, we personalize them from your
+                          age and home address.
+                        </p>
+                      </div>
+                    </div>
+                    <Show when={hasCustomExperiences()}>
+                      <button
+                        type="button"
+                        class="btn btn-ghost btn-xs"
+                        onClick={handleUseRecommendedDefaults}
+                      >
+                        Reset to Birth Date &amp; Address Defaults
+                      </button>
+                    </Show>
+                  </div>
+
+                  <Show when={recommendedExperiences()}>
+                    {(rec) => (
+                      <p class="text-xs text-primary font-medium">
+                        {hasCustomExperiences()
+                          ? `Custom selection active (${selectedExperiences().length}/${MAX_VACATION_EXPERIENCES}).`
+                          : `Auto-defaulted: ${rec().summary}.`}
+                      </p>
+                    )}
+                  </Show>
+
+                  <Show
+                    when={experienceCatalog().length > 0}
+                    fallback={<div class="skeleton h-32 w-full rounded-box" />}
+                  >
+                    <VacationExperiencePicker
+                      catalog={experienceCatalog()}
+                      selected={selectedExperiences()}
+                      onChange={handleExperienceSelectionChange}
+                      maxSelections={MAX_VACATION_EXPERIENCES}
+                      suggestions={
+                        recommendedExperiences()?.experiences.map((e) => ({
+                          slug: e.slug,
+                          reason: recommendedExperiences()?.summary,
+                        })) ?? []
+                      }
+                      suggestionsHeading={
+                        recommendedExperiences()?.summary ??
+                        "Recommended for Your Birth Date & Home Address"
+                      }
+                      applySuggestionsLabel="Use Birth Date & Address Defaults"
+                      onApplySuggestions={handleUseRecommendedDefaults}
+                      compact
+                    />
+                  </Show>
+                </div>
+
+                {/* Host Message Notification Preferences */}
+                <div class="pt-4 border-t border-base-200 space-y-2">
+                  <h3 class="font-bold text-sm">Host Message Notification Preferences</h3>
+                  <p class="text-xs opacity-70">
+                    Choose whether hosts can also reach you via Email or Text (SMS) in addition to
+                    your in-app Inbox. Your email and phone number stay private.
+                  </p>
+                  <div class="flex flex-wrap gap-5 pt-1 text-xs">
+                    <label class="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        class="checkbox checkbox-primary checkbox-xs"
+                        checked={emailNotificationsEnabled()}
+                        onChange={(e) => setEmailNotificationsEnabled(e.currentTarget.checked)}
+                      />
+                      <span>Allow Email notifications for host messages</span>
+                    </label>
+                    <label class="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        class="checkbox checkbox-primary checkbox-xs"
+                        checked={smsNotificationsEnabled()}
+                        onChange={(e) => setSmsNotificationsEnabled(e.currentTarget.checked)}
+                      />
+                      <span>Allow Text (SMS) notifications for host messages</span>
+                    </label>
+                  </div>
+                </div>
 
                 <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
                   <button
                     type="submit"
-                    class="btn btn-primary btn-sm"
-                    disabled={!isEmailDone() || !isPhoneDone() || syncing()}
+                    class={`btn btn-sm gap-1.5 ${actionFb.isDone("saveProfile") ? "btn-success" : "btn-primary"}`}
+                    disabled={syncing() || (!user() && (!isEmailDone() || !isPhoneDone()))}
                   >
-                    {syncing() ? "Syncing Account..." : "Save & Complete Verification"}
+                    <ActionLabel
+                      pending={syncing()}
+                      done={actionFb.isDone("saveProfile")}
+                      idle="Save Profile"
+                      pendingText="Saving..."
+                      doneText="Saved!"
+                    />
                   </button>
 
-                  <Show when={user()?.emailVerified && user()?.phoneVerified}>
+                  <Show when={user() && isEmailDone() && isPhoneDone()}>
                     <a
-                      href={role() === "TENANT" ? "/search" : "/dashboard"}
+                      href={role() === "GUEST" ? "/search" : "/dashboard"}
                       class="btn btn-ghost btn-sm gap-1 text-primary"
                     >
-                      Continue to {role() === "TENANT" ? "Search" : "Dashboard"}{" "}
+                      Continue to {role() === "GUEST" ? "Search" : "Dashboard"}{" "}
                       <ArrowRight class="w-4 h-4" />
                     </a>
                   </Show>
                 </div>
               </form>
-            </div>
-          )}
+
+              <Show when={!isImpersonating()}>
+                <ChangePasswordCard firebaseUser={firebaseUser()} />
+              </Show>
+          </div>
         </Show>
       </Show>
     </main>

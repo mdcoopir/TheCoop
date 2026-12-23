@@ -1,15 +1,19 @@
-# Stage 1: Build TypeScript Express API
-FROM node:22-slim AS builder
+# Stage 1: Cached dependency layer (only rebuilds when package*.json changes)
+FROM node:22-slim AS deps
 WORKDIR /app
 
 COPY package*.json ./
 RUN npm ci
 
+# Stage 2: Typecheck, test, and build TypeScript Express API
+FROM deps AS builder
+
 COPY tsconfig.json ./
 COPY src ./src
-RUN npm run build
+COPY tests ./tests
+RUN npm run typecheck && npm test && npm run build
 
-# Stage 2: Minimal Production Runtime
+# Stage 3: Minimal Production Runtime
 FROM node:22-slim AS runner
 WORKDIR /app
 

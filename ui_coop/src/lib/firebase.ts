@@ -1,5 +1,10 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
-import { getAuth, type Auth } from "firebase/auth";
+import {
+    browserSessionPersistence,
+    getAuth,
+    setPersistence,
+    type Auth,
+} from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -9,6 +14,7 @@ const firebaseConfig = {
 
 let app: FirebaseApp;
 let auth: Auth;
+let authReady: Promise<Auth> | null = null;
 
 export function getClientAuth(): Auth {
   if (!app) {
@@ -18,4 +24,12 @@ export function getClientAuth(): Auth {
     auth = getAuth(app);
   }
   return auth;
+}
+
+export function getClientAuthReady(): Promise<Auth> {
+  if (!authReady) {
+    const clientAuth = getClientAuth();
+    authReady = setPersistence(clientAuth, browserSessionPersistence).then(() => clientAuth);
+  }
+  return authReady;
 }

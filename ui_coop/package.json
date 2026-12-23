@@ -8,10 +8,15 @@
     "build": "vite build",
     "start": "vite preview --host 0.0.0.0 --port 8080",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint src"
+    "lint": "oxlint src",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:e2e:headed": "playwright test --headed",
+    "test:e2e:ui": "playwright test --ui"
   },
   "license": "MIT",
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@solidjs/diagnostics": "^2.0.0",
     "@solidjs/start-devtools": "^1.0.0-next.4",
     "@solidjs/testing-library": "^1.0.0-rc.2",
@@ -34,6 +39,13 @@
     "@solidjs/router": "^2.0.0",
     "@solidjs/web": "^2.0.0",
     "@stripe/stripe-js": "^10.4.0",
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/extension-highlight": "^3.35.2",
+    "@tiptap/extension-link": "^3.35.2",
+    "@tiptap/extension-placeholder": "^3.35.2",
+    "@tiptap/extension-text-align": "^3.35.2",
+    "@tiptap/extension-underline": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.2",
     "firebase": "^13.4.0",
     "solid-js": "^2.0.0"
   },

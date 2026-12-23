@@ -9,6 +9,9 @@ export function errorHandler(err: any, _req: Request, res: Response, _next: Next
   }
 
   const statusCode = err.statusCode || 500;
+  if (statusCode === 500) {
+    console.error("Unhandled API error:", err);
+  }
   res.status(statusCode).json({
     error: statusCode === 500 ? "Internal server error" : err.message,
   });
