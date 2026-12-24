@@ -63,6 +63,32 @@ describe("search-federation address normalization & priority", () => {
     assert.equal(k1, k2);
   });
 
+  it("includes addressLine2 so split 2-line addresses match 1-line external units while keeping distinct units separate", () => {
+    const splitUnit13 = normalizeAddressKey({
+      addressLine1: "257 Clubhouse Drive",
+      addressLine2: "#13",
+      city: "Branson",
+      stateProvince: "MO",
+      postalCode: "65616",
+    });
+    const combinedUnit13 = normalizeAddressKey({
+      addressLine1: "257 Clubhouse Dr #13",
+      city: "Branson",
+      stateProvince: "MO",
+      postalCode: "65616",
+    });
+    const splitUnit14 = normalizeAddressKey({
+      addressLine1: "257 Clubhouse Drive",
+      addressLine2: "#14",
+      city: "Branson",
+      stateProvince: "MO",
+      postalCode: "65616",
+    });
+
+    assert.equal(splitUnit13, combinedUnit13);
+    assert.notEqual(splitUnit13, splitUnit14);
+  });
+
   it("returns null when street address is missing", () => {
     assert.equal(
       normalizeAddressKey({ city: "Sedona", stateProvince: "AZ", postalCode: "86336" }),

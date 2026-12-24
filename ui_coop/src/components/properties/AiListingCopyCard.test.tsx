@@ -110,7 +110,7 @@ describe("AiListingCopyCard", () => {
     flush();
 
     fireEvent.click(
-      screen.getByRole("button", { name: /Generate Headlines & Descriptions/i })
+      screen.getByRole("button", { name: /Generate Listing Details & Copy/i })
     );
     flush();
 
@@ -186,7 +186,7 @@ describe("AiListingCopyCard", () => {
     ));
 
     fireEvent.click(
-      screen.getByRole("button", { name: /Generate Headlines & Descriptions/i })
+      screen.getByRole("button", { name: /Generate Listing Details & Copy/i })
     );
     flush();
 
@@ -230,7 +230,7 @@ describe("AiListingCopyCard", () => {
     ));
 
     fireEvent.click(
-      screen.getByRole("button", { name: /Generate Headlines & Descriptions/i })
+      screen.getByRole("button", { name: /Generate Listing Details & Copy/i })
     );
     flush();
 
@@ -246,5 +246,210 @@ describe("AiListingCopyCard", () => {
       "href",
       "/account/subscription?plan=host_plus&view=info#host-plus-details"
     );
+  });
+
+  it("automatically places discovered photos onto Photos Tab (#6) for a fresh listing with no photos", async () => {
+    const onImportPhotos = vi.fn();
+    const onOpenPhotosTab = vi.fn();
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          extractionMode: "AI",
+          webGrounded: true,
+          streetViewConfigured: true,
+          nearbyHighlights: ["Table Rock Lake"],
+          discoveredPhotos: [
+            {
+              url: "streetview://257%20Clubhouse%20Dr%2C%20Branson%2C%20MO%2065616%2C%20US",
+              previewUrl: "data:image/jpeg;base64,/9j/4AAQ",
+              sourceLabel: "Google Street View (Exterior)",
+              sourceType: "STREET_VIEW",
+              caption: "Property exterior view",
+            },
+            {
+              url: "https://ssl.cdn-redfin.com/photo/condo-front.jpg",
+              previewUrl: "https://ssl.cdn-redfin.com/photo/condo-front.jpg",
+              sourceLabel: "Redfin",
+              sourceType: "WEB_LISTING",
+            },
+          ],
+          headlines: [
+            {
+              style: "WARM_WELCOMING",
+              styleLabel: "Warm & Welcoming",
+              text: "Cozy 1BR Pointe Royale Condo",
+            },
+          ],
+          descriptions: [
+            {
+              style: "WARM_WELCOMING",
+              styleLabel: "Warm & Welcoming",
+              summary: "Warm getaway.",
+              html: "<p>Relax in Branson.</p>",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    render(() => (
+      <AiListingCopyCard
+        getIdToken={async () => "fake-token"}
+        addressLine1="257 Clubhouse Dr #13"
+        city="Branson"
+        stateProvince="MO"
+        postalCode="65616"
+        countryCode="US"
+        propertyType="condo"
+        maxGuests={4}
+        bedrooms={1}
+        beds={1}
+        bathrooms={1}
+        amenities={["wifi"]}
+        vacationExperiences={[]}
+        currentTitle=""
+        existingPhotoCount={0}
+        onSelectHeadline={vi.fn()}
+        onSelectDescription={vi.fn()}
+        onImportPhotos={onImportPhotos}
+        onOpenPhotosTab={onOpenPhotosTab}
+      />
+    ));
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Generate Listing Details & Copy/i })
+    );
+    flush();
+
+    await waitFor(() => {
+      expect(screen.getByText(/Added to Photos Tab \(#6\)/i)).toBeInTheDocument();
+    });
+
+    expect(onImportPhotos).toHaveBeenCalledTimes(1);
+    expect(onImportPhotos).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ sourceType: "STREET_VIEW" }),
+        expect.objectContaining({ sourceType: "WEB_LISTING", sourceLabel: "Redfin" }),
+      ])
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /View on Photos Tab \(#6\)/i }));
+    flush();
+    expect(onOpenPhotosTab).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets hosts manually select and confirm rights when the listing already has photos", async () => {
+    const onImportPhotos = vi.fn();
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          extractionMode: "AI",
+          webGrounded: true,
+          streetViewConfigured: true,
+          nearbyHighlights: ["Table Rock Lake"],
+          discoveredPhotos: [
+            {
+              url: "streetview://257%20Clubhouse%20Dr%2C%20Branson%2C%20MO%2065616%2C%20US",
+              previewUrl: "data:image/jpeg;base64,/9j/4AAQ",
+              sourceLabel: "Google Street View (Exterior)",
+              sourceType: "STREET_VIEW",
+              caption: "Property exterior view",
+            },
+            {
+              url: "https://ssl.cdn-redfin.com/photo/condo-front.jpg",
+              previewUrl: "https://ssl.cdn-redfin.com/photo/condo-front.jpg",
+              sourceLabel: "Redfin",
+              sourceType: "WEB_LISTING",
+            },
+          ],
+          headlines: [
+            {
+              style: "WARM_WELCOMING",
+              styleLabel: "Warm & Welcoming",
+              text: "Cozy 1BR Pointe Royale Condo",
+            },
+          ],
+          descriptions: [
+            {
+              style: "WARM_WELCOMING",
+              styleLabel: "Warm & Welcoming",
+              summary: "Warm getaway.",
+              html: "<p>Relax in Branson.</p>",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    render(() => (
+      <AiListingCopyCard
+        getIdToken={async () => "fake-token"}
+        addressLine1="257 Clubhouse Dr #13"
+        city="Branson"
+        stateProvince="MO"
+        postalCode="65616"
+        countryCode="US"
+        propertyType="condo"
+        maxGuests={4}
+        bedrooms={1}
+        beds={1}
+        bathrooms={1}
+        amenities={["wifi"]}
+        vacationExperiences={[]}
+        currentTitle=""
+        existingPhotoCount={2}
+        onSelectHeadline={vi.fn()}
+        onSelectDescription={vi.fn()}
+        onImportPhotos={onImportPhotos}
+      />
+    ));
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Generate Listing Details & Copy/i })
+    );
+    flush();
+
+    await waitFor(() => {
+      expect(screen.getByText(/Found Property Photos \(2\)/i)).toBeInTheDocument();
+    });
+
+    expect(onImportPhotos).not.toHaveBeenCalled();
+
+    const importBtn = screen.getByRole("button", { name: /Add Selected to Photos Tab \(2\)/i });
+    expect(importBtn).toBeDisabled();
+
+    // Deselect the web photo so only Street View remains selected
+    const redfinCard = screen.getByRole("button", { name: /Web: Redfin/i });
+    expect(redfinCard).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(redfinCard);
+    flush();
+    expect(redfinCard).toHaveAttribute("aria-pressed", "false");
+
+    const updatedImportBtn = screen.getByRole("button", { name: /Add Selected to Photos Tab \(1\)/i });
+    expect(updatedImportBtn).toBeDisabled();
+
+    // Confirm photo ownership/permission checkbox
+    const rightsCheckbox = screen.getByRole("checkbox", {
+      name: /I own or have permission to use the selected photos for this listing/i,
+    });
+    fireEvent.click(rightsCheckbox);
+    flush();
+    expect(updatedImportBtn).not.toBeDisabled();
+
+    fireEvent.click(updatedImportBtn);
+    flush();
+
+    expect(onImportPhotos).toHaveBeenCalledTimes(1);
+    expect(onImportPhotos).toHaveBeenCalledWith([
+      expect.objectContaining({
+        sourceType: "STREET_VIEW",
+        url: "streetview://257%20Clubhouse%20Dr%2C%20Branson%2C%20MO%2065616%2C%20US",
+      }),
+    ]);
+    expect(screen.getByRole("button", { name: /Added 1 Photo!/i })).toBeInTheDocument();
   });
 });

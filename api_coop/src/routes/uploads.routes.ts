@@ -2,6 +2,7 @@ import { Router, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
+import { env } from "../config/env.js";
 import { db } from "../db/index.js";
 import { properties, propertyPhotos } from "../db/schema.js";
 import {
@@ -345,9 +346,29 @@ router.post(
       if (!user) return res.status(401).json({ error: "User profile not found" });
 
       const body = req.body as z.infer<typeof importPhotoUrlSchema>;
-      const urlCheck = validateSafePhotoImportUrl(body.sourceUrl);
-      if (!urlCheck.valid) {
-        return res.status(400).json({ error: urlCheck.error });
+      let fetchTargetUrl: string;
+      let defaultCaption = body.caption ?? null;
+
+      if (body.sourceUrl.startsWith("streetview://")) {
+        if (!env.GOOGLE_MAPS_API_KEY) {
+          return res.status(422).json({
+            error: "Google Street View is not configured on this server (missing GOOGLE_MAPS_API_KEY).",
+          });
+        }
+        const location = decodeURIComponent(body.sourceUrl.slice("streetview://".length)).trim();
+        if (location.length < 5 || location.length > 300) {
+          return res.status(400).json({ error: "Invalid Street View address reference." });
+        }
+        fetchTargetUrl = `https://maps.googleapis.com/maps/api/streetview?size=1200x800&location=${encodeURIComponent(
+          location
+        )}&source=outdoor&return_error_code=true&key=${encodeURIComponent(env.GOOGLE_MAPS_API_KEY)}`;
+        if (!defaultCaption) defaultCaption = "Property exterior view";
+      } else {
+        const urlCheck = validateSafePhotoImportUrl(body.sourceUrl);
+        if (!urlCheck.valid) {
+          return res.status(400).json({ error: urlCheck.error });
+        }
+        fetchTargetUrl = urlCheck.normalized;
       }
 
       const [owned] = await db
@@ -360,7 +381,7 @@ router.post(
         return res.status(404).json({ error: "Property not found or unauthorized" });
       }
 
-      const imgRes = await fetch(urlCheck.normalized, {
+      const imgRes = await fetch(fetchTargetUrl, {
         method: "GET",
         redirect: "follow",
         signal: AbortSignal.timeout(10_000),
@@ -417,7 +438,7 @@ router.post(
           .values({
             propertyId: owned.id,
             storageUrl: publicUrl,
-            caption: body.caption ?? null,
+            caption: defaultCaption,
             displayOrder: body.displayOrder,
             isCover: body.isCover,
           })

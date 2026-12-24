@@ -16,6 +16,7 @@ export const SOURCE_PRIORITY: Record<ListingSource, number> = {
 
 export interface ListingAddress {
   addressLine1?: string | null;
+  addressLine2?: string | null;
   city?: string | null;
   stateProvince?: string | null;
   postalCode?: string | null;
@@ -384,10 +385,11 @@ function normalizePostalCode(postalCode?: string | null): string {
  * addresses are never falsely merged by city alone).
  */
 export function normalizeAddressKey(address?: ListingAddress | null): string | null {
-  const street = address?.addressLine1?.trim();
-  if (!street) return null;
+  const street1 = address?.addressLine1?.trim();
+  if (!street1) return null;
 
-  const normStreet = normalizeTokenizedText(street);
+  const combinedStreet = [street1, address?.addressLine2?.trim()].filter(Boolean).join(" ");
+  const normStreet = normalizeTokenizedText(combinedStreet);
   if (!normStreet) return null;
 
   const normCity = (address?.city ?? "").toLowerCase().replace(/\s+/g, " ").trim();

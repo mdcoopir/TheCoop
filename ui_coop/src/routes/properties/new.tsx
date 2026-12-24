@@ -18,8 +18,10 @@ import {
 } from "@lucide/solid";
 import { useAuth } from "~/lib/auth-context";
 import {
+  formatFullStreetAddress,
   isLookupReadyPostalCode,
   lookupPropertyAddress,
+  splitStreetAndUnit,
   type AddressSuggestion,
 } from "~/lib/address-lookup";
 import StreetAddressAutocomplete from "~/components/forms/StreetAddressAutocomplete";
@@ -164,6 +166,7 @@ export default function NewPropertyPage() {
 
   // Location & PostGIS Coordinates
   const [addressLine1, setAddressLine1] = createSignal("");
+  const [addressLine2, setAddressLine2] = createSignal("");
   const [city, setCity] = createSignal("");
   const [stateProvince, setStateProvince] = createSignal("");
   const [postalCode, setPostalCode] = createSignal("");
@@ -175,20 +178,29 @@ export default function NewPropertyPage() {
   let lastAutoLookupKey = "";
 
   const handleSelectAddressSuggestion = (suggestion: AddressSuggestion) => {
-    setAddressLine1(suggestion.addressLine1);
+    const typedUnit = splitStreetAndUnit(addressLine1()).unit;
+    const suggestionParts = splitStreetAndUnit(suggestion.addressLine1);
+    const formattedUnit = splitStreetAndUnit(suggestion.formattedAddress).unit;
+    const nextLine1 = suggestionParts.street || suggestion.addressLine1;
+    const preservedUnit = typedUnit ?? suggestionParts.unit ?? formattedUnit;
+
+    setAddressLine1(nextLine1);
+    if (preservedUnit) {
+      setAddressLine2(preservedUnit);
+    }
     setCity(suggestion.city);
     setStateProvince(suggestion.stateProvince);
     if (suggestion.postalCode) setPostalCode(suggestion.postalCode);
     if (suggestion.countryCode) setCountryCode(suggestion.countryCode);
     setLat(suggestion.lat.toFixed(6));
     setLng(suggestion.lng.toFixed(6));
-    lastAutoLookupKey = `${suggestion.addressLine1.trim().toLowerCase()}|${(
+    lastAutoLookupKey = `${nextLine1.trim().toLowerCase()}|${(
       suggestion.postalCode || postalCode()
     )
       .trim()
       .toLowerCase()}|${(suggestion.countryCode || countryCode() || "US").trim().toUpperCase()}`;
     setAddressLookupNote(
-      `Autofilled ${suggestion.addressLine1}, ${suggestion.city}, ${suggestion.stateProvince} & exact map coordinates.`
+      `Autofilled ${formatFullStreetAddress(nextLine1, preservedUnit ?? addressLine2())}, ${suggestion.city}, ${suggestion.stateProvince} & exact map coordinates.`
     );
   };
 
@@ -381,6 +393,7 @@ export default function NewPropertyPage() {
         title: title().trim() || undefined,
         propertyType: propertyType(),
         addressLine1: addressLine1().trim() || undefined,
+        addressLine2: addressLine2().trim() || undefined,
         city: city().trim(),
         stateProvince: stateProvince().trim(),
         postalCode: postalCode().trim() || undefined,
@@ -502,6 +515,7 @@ export default function NewPropertyPage() {
         title: title().trim() || undefined,
         propertyType: propertyType(),
         addressLine1: addressLine1().trim() || undefined,
+        addressLine2: addressLine2().trim() || undefined,
         city: city().trim(),
         stateProvince: stateProvince().trim(),
         postalCode: postalCode().trim() || undefined,
@@ -679,12 +693,19 @@ export default function NewPropertyPage() {
   const [vrboIcalUrl, setVrboIcalUrl] = createSignal("");
   const [queuedFiles, setQueuedFiles] = createSignal<File[]>([]);
   const [importedPhotoUrls, setImportedPhotoUrls] = createSignal<string[]>([]);
+  const [importedPhotoPreviews, setImportedPhotoPreviews] = createSignal<Record<string, string>>({});
 
   const handleApplyImportedListing = (draft: ImportedPropertyDraft) => {
     if (draft.title) setTitle(draft.title);
     if (draft.descriptionHtml) setDescription(draft.descriptionHtml);
     if (draft.propertyType) setPropertyType(draft.propertyType);
-    if (draft.addressLine1) setAddressLine1(draft.addressLine1);
+    if (draft.addressLine1) {
+      const parsed = splitStreetAndUnit(draft.addressLine1);
+      setAddressLine1(parsed.street);
+      if (parsed.unit && !addressLine2().trim()) {
+        setAddressLine2(parsed.unit);
+      }
+    }
     if (draft.city) setCity(draft.city);
     if (draft.stateProvince) setStateProvince(draft.stateProvince);
     if (draft.postalCode) setPostalCode(draft.postalCode);
@@ -705,7 +726,11 @@ export default function NewPropertyPage() {
           roomLabel: b.roomLabel ?? null,
         }))
       );
-    } else if (draft.beds !== null || draft.maxGuests !== null) {
+    } else if (
+      draft.beds !== null ||
+      draft.maxGuests !== null ||
+      draft.bedrooms !== null
+    ) {
       setBedConfigurations(
         buildStarterBedConfigurations(
           draft.bedrooms ?? bedrooms(),
@@ -1015,6 +1040,7 @@ export default function NewPropertyPage() {
           description: descriptionHtml,
           propertyType: propertyType(),
           addressLine1: addressLine1().trim(),
+          addressLine2: addressLine2().trim() || null,
           city: city().trim(),
           stateProvince: stateProvince().trim(),
           postalCode: postalCode().trim(),
@@ -1334,6 +1360,20 @@ export default function NewPropertyPage() {
                     onSelectSuggestion={handleSelectAddressSuggestion}
                   />
                 </label>
+
+                <label class="form-control sm:col-span-4">
+                  <span class="label-text text-xs font-semibold mb-1">
+                    Address Line 2 — Apt, Suite, Unit, or Building (Optional)
+                  </span>
+                  <input
+                    type="text"
+                    maxlength={255}
+                    placeholder="e.g. Unit #13, Apt 4B, Bldg 2, Suite 200"
+                    class="input input-bordered input-sm w-full"
+                    value={addressLine2()}
+                    onInput={(e) => setAddressLine2(e.currentTarget.value)}
+                  />
+                </label>
               </div>
 
               <Show when={lookingUpAddress() || addressLookupNote()}>
@@ -1422,7 +1462,7 @@ export default function NewPropertyPage() {
             {/* OPTIONAL AI HEADLINE & DESCRIPTION GENERATOR (USES ADDRESS ABOVE) */}
             <AiListingCopyCard
               getIdToken={getIdToken}
-              addressLine1={addressLine1()}
+              addressLine1={formatFullStreetAddress(addressLine1(), addressLine2())}
               city={city()}
               stateProvince={stateProvince()}
               postalCode={postalCode()}
@@ -1437,6 +1477,8 @@ export default function NewPropertyPage() {
               currentTitle={title()}
               hasHostEnteredCapacity={spaceTouchedByHost()}
               hasHostEnteredAmenities={amenitiesTouchedByHost()}
+              existingPhotoCount={queuedFiles().length + importedPhotoUrls().length}
+              onOpenPhotosTab={() => setActiveTab("photos")}
               onSelectHeadline={setTitle}
               onSelectDescription={setDescription}
               onApplyDetectedDetails={(details) => {
@@ -1468,13 +1510,26 @@ export default function NewPropertyPage() {
                   );
                 }
               }}
+              onImportPhotos={(photos) => {
+                if (photos.length === 0) return;
+                setImportedPhotoPreviews((prev) => {
+                  const next = { ...prev };
+                  for (const photo of photos) {
+                    if (photo.previewUrl) next[photo.url] = photo.previewUrl;
+                  }
+                  return next;
+                });
+                setImportedPhotoUrls((prev) =>
+                  Array.from(new Set([...prev, ...photos.map((p) => p.url)])).slice(0, 10)
+                );
+              }}
             />
 
             {/* OPTIONAL IMPORT FROM VRBO, AIRBNB, OR ZILLOW (USES ADDRESS ABOVE) */}
             <ListingImporterCard
               getIdToken={getIdToken}
               address={[
-                addressLine1().trim(),
+                formatFullStreetAddress(addressLine1(), addressLine2()),
                 city().trim(),
                 [stateProvince().trim(), postalCode().trim()].filter(Boolean).join(" "),
               ]
@@ -2387,7 +2442,7 @@ export default function NewPropertyPage() {
               <div class="flex items-center justify-between">
                 <div>
                   <h2 class="font-bold text-base flex items-center gap-2">
-                    <ImagePlus class="w-4 h-4 text-primary" /> 5. Property Photos
+                    <ImagePlus class="w-4 h-4 text-primary" /> 6. Property Photos
                   </h2>
                   <p class="text-xs opacity-70">
                     The first photo selected will be set as your cover photo.
@@ -2411,18 +2466,25 @@ export default function NewPropertyPage() {
 
               <Show when={importedPhotoUrls().length > 0}>
                 <div class="space-y-2 pt-2">
-                  <span class="text-xs font-semibold opacity-75">
-                    Imported Photos ({importedPhotoUrls().length}) &mdash; will be copied to your
-                    listing when you save:
-                  </span>
+                  <div class="space-y-0.5">
+                    <span class="text-xs font-semibold opacity-75 block">
+                      Imported Photos ({importedPhotoUrls().length}) &mdash; will be copied to your
+                      listing when you save:
+                    </span>
+                    <span class="text-[11px] opacity-65 block">
+                      Review these photos and remove any image you do not own or have permission to
+                      use before publishing.
+                    </span>
+                  </div>
                   <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     <For each={importedPhotoUrls()}>
                       {(photoUrl, idx) => (
                         <div class="relative rounded-box overflow-hidden border border-base-300 bg-base-200 h-28">
                           <img
-                            src={photoUrl}
+                            src={importedPhotoPreviews()[photoUrl] ?? photoUrl}
                             alt={`Imported listing photo ${idx() + 1}`}
                             class="w-full h-full object-cover"
+                            referrerpolicy="no-referrer"
                             loading="lazy"
                           />
                           <Show when={idx() === 0}>

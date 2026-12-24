@@ -232,6 +232,7 @@ router.get(
           propertyCity: properties.city,
           propertyState: properties.stateProvince,
           addressLine1: properties.addressLine1,
+          addressLine2: properties.addressLine2,
           maxGuests: properties.maxGuests,
           checkIn: sql<string>`lower(${bookings.stayDates})::text`,
           checkOut: sql<string>`upper(${bookings.stayDates})::text`,
@@ -303,6 +304,10 @@ router.get(
           addressLine1:
             effectiveStatus === "CONFIRMED" || effectiveStatus === "COMPLETED"
               ? row.addressLine1
+              : null,
+          addressLine2:
+            effectiveStatus === "CONFIRMED" || effectiveStatus === "COMPLETED"
+              ? row.addressLine2
               : null,
           checkIn: row.checkIn,
           checkOut: row.checkOut,

@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   COPY_STYLE_LABELS,
+  discoverWebPhotosFromGroundingChunks,
   extractUnitDesignator,
+  fetchGoogleStreetViewPhotoForAddress,
   generateListingCopy,
   generateListingCopyFallback,
+  verifyGeminiPhotoCandidates,
 } from "../src/services/listing-copy.service.js";
 
 describe("listing-copy.service", () => {
@@ -214,5 +217,160 @@ describe("listing-copy.service", () => {
     assert.equal(capturedThinkingBudget, 512);
     assert.equal(result.detectedPropertyDetails?.bedrooms, 1);
     assert.equal(result.detectedPropertyDetails?.bathrooms, 1);
+  });
+
+  it("discovers verified public web photos from grounding chunks while skipping logos and bot-blocked pages", async () => {
+    const fakeFetch = (async (url: string | URL, init?: RequestInit) => {
+      const target = String(url);
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      if (target === "https://www.redfin.com/MO/Branson/257-Clubhouse-Dr-65616/unit-13" && method === "GET") {
+        return new Response(
+          `<html><head>
+            <meta property="og:image" content="https://ssl.cdn-redfin.com/photo/condo-front.jpg" />
+            <meta name="twitter:image" content="https://ssl.cdn-redfin.com/assets/logo.png" />
+            <script type="application/ld+json">{"@type":"Residence","image":["https://ssl.cdn-redfin.com/photo/living-room.webp","https://ssl.cdn-redfin.com/icon.svg"]}</script>
+          </head><body>Unit 13 condo</body></html>`,
+          { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }
+        );
+      }
+
+      if (target === "https://www.zillow.com/homedetails/blocked" && method === "GET") {
+        return new Response(
+          `<html><head><title>Access to this page has been denied</title><meta property="og:image" content="https://photos.zillowstatic.com/should-skip.jpg" /></head><body>Press &amp; Hold to verify you are human</body></html>`,
+          { status: 200, headers: { "Content-Type": "text/html" } }
+        );
+      }
+
+      if (target === "https://ssl.cdn-redfin.com/photo/condo-front.jpg" && method === "HEAD") {
+        return new Response(null, { status: 200, headers: { "Content-Type": "image/jpeg" } });
+      }
+      if (target === "https://ssl.cdn-redfin.com/photo/living-room.webp" && method === "HEAD") {
+        return new Response(null, { status: 200, headers: { "Content-Type": "image/webp" } });
+      }
+
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+
+    const photos = await discoverWebPhotosFromGroundingChunks(
+      [
+        { web: { uri: "https://www.redfin.com/MO/Branson/257-Clubhouse-Dr-65616/unit-13", title: "Redfin" } },
+        { web: { uri: "https://www.zillow.com/homedetails/blocked", title: "Zillow" } },
+      ],
+      fakeFetch
+    );
+
+    assert.equal(photos.length, 2);
+    const urls = photos.map((p) => p.url).sort();
+    assert.deepEqual(urls, [
+      "https://ssl.cdn-redfin.com/photo/condo-front.jpg",
+      "https://ssl.cdn-redfin.com/photo/living-room.webp",
+    ]);
+    assert.ok(photos.every((p) => p.sourceType === "WEB_LISTING" && p.sourceLabel === "Redfin"));
+  });
+
+  it("fetches a Google Street View exterior photo without exposing the API key and strips unit numbers", async () => {
+    const requestedUrls: string[] = [];
+    const fakeJpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+    const fakeFetch = (async (url: string | URL) => {
+      const target = String(url);
+      requestedUrls.push(target);
+      if (target.includes("/streetview/metadata?")) {
+        return new Response(JSON.stringify({ status: "OK" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (target.includes("/streetview?")) {
+        return new Response(fakeJpegBytes, {
+          status: 200,
+          headers: { "Content-Type": "image/jpeg" },
+        });
+      }
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+
+    const photo = await fetchGoogleStreetViewPhotoForAddress(
+      {
+        addressLine1: "257 Clubhouse Dr #13",
+        city: "Branson",
+        stateProvince: "MO",
+        postalCode: "65616",
+        countryCode: "US",
+      },
+      fakeFetch,
+      "super-secret-maps-key"
+    );
+
+    assert.ok(photo);
+    assert.equal(photo.sourceType, "STREET_VIEW");
+    assert.equal(photo.sourceLabel, "Google Street View (Exterior)");
+    assert.ok(photo.url.startsWith("streetview://"));
+    assert.ok(photo.previewUrl.startsWith("data:image/jpeg;base64,"));
+    assert.equal(photo.url.includes("super-secret-maps-key"), false);
+    assert.equal(photo.previewUrl.includes("super-secret-maps-key"), false);
+    assert.equal(decodeURIComponent(photo.url.slice("streetview://".length)).includes("#13"), false);
+    assert.equal(requestedUrls.length, 2);
+
+    // Returns null gracefully when API key is missing
+    const noKeyResult = await fetchGoogleStreetViewPhotoForAddress(
+      { addressLine1: "257 Clubhouse Dr #13", city: "Branson", stateProvince: "MO" },
+      fakeFetch,
+      undefined
+    );
+    assert.equal(noKeyResult, null);
+  });
+
+  it("verifies Gemini-returned photoUrls including CDNs that reject HEAD with 405 and accept ranged GET", async () => {
+    const fakeFetch = (async (url: string | URL, init?: RequestInit) => {
+      const target = String(url);
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      if (target === "https://photos.zillowstatic.com/fp/unit13-living.jpg") {
+        if (method === "HEAD") {
+          return new Response(null, { status: 405 });
+        }
+        return new Response(new Uint8Array(512), {
+          status: 206,
+          headers: { "Content-Type": "image/jpeg", "Content-Length": "512" },
+        });
+      }
+      if (target === "https://a0.muscache.com/im/pictures/broken-404.jpg") {
+        return new Response(null, { status: 404 });
+      }
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+
+    const verified = await verifyGeminiPhotoCandidates(
+      [
+        {
+          url: "https://photos.zillowstatic.com/fp/unit13-living.jpg",
+          sourceLabel: "Zillow",
+          caption: "Living room",
+        },
+        {
+          url: "https://a0.muscache.com/im/pictures/broken-404.jpg",
+          sourceLabel: "Airbnb",
+        },
+        "https://example.com/site-logo.png",
+      ],
+      fakeFetch
+    );
+
+    assert.equal(verified.length, 1);
+    assert.equal(verified[0]?.url, "https://photos.zillowstatic.com/fp/unit13-living.jpg");
+    assert.equal(verified[0]?.sourceLabel, "Zillow");
+    assert.equal(verified[0]?.caption, "Living room");
+
+    // Enforces max 10 discovered photos cap
+    const alwaysOkFetch = (async () =>
+      new Response(null, { status: 200, headers: { "Content-Type": "image/jpeg" } })) as typeof fetch;
+    const fifteenUrls = Array.from(
+      { length: 15 },
+      (_, i) => `https://photos.zillowstatic.com/fp/photo-${i + 1}.jpg`
+    );
+    const capped = await verifyGeminiPhotoCandidates(fifteenUrls, alwaysOkFetch);
+    assert.equal(capped.length, 10);
   });
 });

@@ -346,6 +346,7 @@ export async function dispatchBookingConfirmedAutomation(
         city: properties.city,
         state: properties.stateProvince,
         address: properties.addressLine1,
+        addressLine2: properties.addressLine2,
         hostId: properties.hostId,
       })
       .from(bookings)
@@ -401,7 +402,7 @@ export async function dispatchBookingConfirmedAutomation(
       propertyTitle: row.propertyTitle,
       city: row.city,
       state: row.state,
-      address: row.address,
+      address: [row.address, row.addressLine2].filter(Boolean).join(", "),
       checkIn: row.checkIn,
       checkOut: row.checkOut,
       guestCount: row.guestCount,
@@ -492,6 +493,7 @@ export async function processScheduledAutomatedMessages(options?: {
       city: properties.city,
       state: properties.stateProvince,
       address: properties.addressLine1,
+      addressLine2: properties.addressLine2,
       hostId: properties.hostId,
     })
     .from(bookings)
@@ -565,7 +567,7 @@ export async function processScheduledAutomatedMessages(options?: {
         propertyTitle: booking.propertyTitle,
         city: booking.city,
         state: booking.state,
-        address: booking.address,
+        address: [booking.address, booking.addressLine2].filter(Boolean).join(", "),
         checkIn: booking.checkIn,
         checkOut: booking.checkOut,
         guestCount: booking.guestCount,

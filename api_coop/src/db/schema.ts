@@ -152,6 +152,7 @@ export const properties = pgTable("properties", {
   description: text("description").notNull(),
   propertyType: varchar("property_type", { length: 50 }).notNull(),
   addressLine1: varchar("address_line1", { length: 255 }).notNull(),
+  addressLine2: varchar("address_line2", { length: 255 }),
   city: varchar("city", { length: 100 }).notNull(),
   stateProvince: varchar("state_province", { length: 100 }).notNull(),
   postalCode: varchar("postal_code", { length: 20 }).notNull(),
@@ -425,6 +426,25 @@ export const propertyPhotos = pgTable("property_photos", {
   displayOrder: smallint("display_order").default(0).notNull(),
   isCover: boolean("is_cover").default(false).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const propertyPhotoSeasons = pgTable("property_photo_seasons", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  propertyId: uuid("property_id")
+    .notNull()
+    .references(() => properties.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 80 }).notNull(),
+  startMonth: smallint("start_month").notNull(),
+  startDay: smallint("start_day").notNull(),
+  endMonth: smallint("end_month").notNull(),
+  endDay: smallint("end_day").notNull(),
+  heroPhotoId: uuid("hero_photo_id").references(() => propertyPhotos.id, {
+    onDelete: "set null",
+  }),
+  photoOrder: jsonb("photo_order").$type<string[]>().default([]).notNull(),
+  displayOrder: smallint("display_order").default(0).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const propertyRateOverrides = pgTable("property_rate_overrides", {

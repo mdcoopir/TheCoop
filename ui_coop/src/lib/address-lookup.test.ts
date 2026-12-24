@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isLookupReadyPostalCode, lookupPropertyAddress } from "./address-lookup";
+import {
+  formatFullStreetAddress,
+  isLookupReadyPostalCode,
+  lookupPropertyAddress,
+  splitStreetAndUnit,
+} from "./address-lookup";
 
 describe("address-lookup helper", () => {
   afterEach(() => {
@@ -48,5 +53,48 @@ describe("address-lookup helper", () => {
     expect(result?.city).toBe("Sedona");
     expect(result?.stateProvince).toBe("AZ");
     expect(result?.lat).toBe(34.8697);
+  });
+
+  it("splits trailing unit/apt/building designators cleanly from street lines and full pasted addresses", () => {
+    expect(splitStreetAndUnit("257 Clubhouse Dr #13")).toEqual({
+      street: "257 Clubhouse Dr",
+      unit: "#13",
+    });
+    expect(splitStreetAndUnit("257 Clubhouse Dr #13, Branson, MO 65616")).toEqual({
+      street: "257 Clubhouse Dr",
+      unit: "#13",
+    });
+    expect(splitStreetAndUnit("257 Clubhouse Dr, #13, Branson, MO 65616")).toEqual({
+      street: "257 Clubhouse Dr",
+      unit: "#13",
+    });
+    expect(splitStreetAndUnit("257 Clubhouse Dr #13 Branson MO 65616")).toEqual({
+      street: "257 Clubhouse Dr",
+      unit: "#13",
+    });
+    expect(splitStreetAndUnit("100 Ocean Blvd, Apt. 4B")).toEqual({
+      street: "100 Ocean Blvd",
+      unit: "Apt. 4B",
+    });
+    expect(splitStreetAndUnit("500 Resort Way, Bldg 2, Suite 200, Sedona, AZ 86336")).toEqual({
+      street: "500 Resort Way",
+      unit: "Bldg 2, Suite 200",
+    });
+    expect(splitStreetAndUnit("500 Resort Way Bldg 2 Unit 13")).toEqual({
+      street: "500 Resort Way",
+      unit: "Bldg 2 Unit 13",
+    });
+    expect(splitStreetAndUnit("123 Canyon View Rd")).toEqual({
+      street: "123 Canyon View Rd",
+      unit: null,
+    });
+    expect(splitStreetAndUnit("123 Canyon View Rd, Sedona, AZ 86336")).toEqual({
+      street: "123 Canyon View Rd",
+      unit: null,
+    });
+
+    expect(formatFullStreetAddress("257 Clubhouse Dr", "#13")).toBe("257 Clubhouse Dr #13");
+    expect(formatFullStreetAddress("100 Ocean Blvd", "Apt 4B")).toBe("100 Ocean Blvd, Apt 4B");
+    expect(formatFullStreetAddress("123 Canyon View Rd", "")).toBe("123 Canyon View Rd");
   });
 });

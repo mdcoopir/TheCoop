@@ -1,5 +1,5 @@
 import { For, Show, createSignal } from "solid-js";
-import { Check, Home, MapPin, Sparkles } from "@lucide/solid";
+import { Check, Home, ImagePlus, MapPin, Sparkles } from "@lucide/solid";
 import { getApiBaseUrl } from "~/lib/api-config";
 import { sanitizeRichText } from "~/lib/rich-text";
 import { AnchoredPlusCallout } from "~/components/membership/AnchoredHostPlusCallout";
@@ -16,6 +16,14 @@ export interface DetectedPropertyDetails {
   sourceSummary: string | null;
   webGrounded: boolean;
   confidence: "HIGH" | "MEDIUM" | "LOW";
+}
+
+export interface DiscoveredPropertyPhoto {
+  url: string;
+  previewUrl: string;
+  sourceLabel: string;
+  sourceType: "STREET_VIEW" | "WEB_LISTING";
+  caption?: string;
 }
 
 const DETECTED_AMENITY_LABELS: Record<string, string> = {
@@ -76,9 +84,12 @@ interface AiListingCopyCardProps {
   currentTitle: string;
   hasHostEnteredCapacity?: boolean;
   hasHostEnteredAmenities?: boolean;
+  existingPhotoCount?: number;
   onSelectHeadline: (headline: string) => void;
   onSelectDescription: (html: string) => void;
   onApplyDetectedDetails?: (details: DetectedPropertyDetails) => void;
+  onImportPhotos?: (photos: DiscoveredPropertyPhoto[]) => void;
+  onOpenPhotosTab?: () => void;
 }
 
 const STYLE_OPTIONS: Array<{ id: CopyStyleChoice; label: string }> = [
@@ -99,6 +110,12 @@ export default function AiListingCopyCard(props: AiListingCopyCardProps) {
   const [nearbyHighlights, setNearbyHighlights] = createSignal<string[]>([]);
   const [detectedDetails, setDetectedDetails] = createSignal<DetectedPropertyDetails | null>(null);
   const [appliedDetails, setAppliedDetails] = createSignal(false);
+  const [discoveredPhotos, setDiscoveredPhotos] = createSignal<DiscoveredPropertyPhoto[]>([]);
+  const [selectedPhotoUrls, setSelectedPhotoUrls] = createSignal<string[]>([]);
+  const [photoRightsConfirmed, setPhotoRightsConfirmed] = createSignal(false);
+  const [importedPhotosCount, setImportedPhotosCount] = createSignal(0);
+  const [autoAddedToPhotosTab, setAutoAddedToPhotosTab] = createSignal(false);
+  const [streetViewConfigured, setStreetViewConfigured] = createSignal<boolean | null>(null);
   const [appliedHeadlineStyle, setAppliedHeadlineStyle] = createSignal<string | null>(null);
   const [appliedDescStyle, setAppliedDescStyle] = createSignal<string | null>(null);
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
@@ -137,6 +154,12 @@ export default function AiListingCopyCard(props: AiListingCopyCardProps) {
     setAppliedDescStyle(null);
     setDetectedDetails(null);
     setAppliedDetails(false);
+    setDiscoveredPhotos([]);
+    setSelectedPhotoUrls([]);
+    setPhotoRightsConfirmed(false);
+    setImportedPhotosCount(0);
+    setAutoAddedToPhotosTab(false);
+    setStreetViewConfigured(null);
 
     try {
       const token = await props.getIdToken();
@@ -171,6 +194,8 @@ export default function AiListingCopyCard(props: AiListingCopyCardProps) {
         descriptions?: DescriptionOption[];
         nearbyHighlights?: string[];
         detectedPropertyDetails?: DetectedPropertyDetails | null;
+        discoveredPhotos?: DiscoveredPropertyPhoto[];
+        streetViewConfigured?: boolean;
         code?: string;
         error?: string;
       };
@@ -178,7 +203,7 @@ export default function AiListingCopyCard(props: AiListingCopyCardProps) {
       if (res.status === 403 && data.code === "HOST_PLUS_REQUIRED") {
         setHostPlusGateMsg(
           data.error ||
-            "To use this feature, you have to be a Host Plus member. Upgrade to Host Plus to use the AI Headline & Description Writer, plus get 10% off Listing Boosts and ads."
+            "To use this feature, you have to be a Host Plus member. Upgrade to Host Plus to use the AI Listing Assistant (auto-fill details, amenities, nearby highlights & copy), plus get 10% off Listing Boosts and ads."
         );
         return;
       }
@@ -194,6 +219,25 @@ export default function AiListingCopyCard(props: AiListingCopyCardProps) {
       actionFb.markDone("generate");
       const detected = data.detectedPropertyDetails ?? null;
       setDetectedDetails(detected);
+      const foundPhotos = Array.isArray(data.discoveredPhotos)
+        ? data.discoveredPhotos.slice(0, 10)
+        : [];
+      setDiscoveredPhotos(foundPhotos);
+      setSelectedPhotoUrls(foundPhotos.map((p) => p.url));
+      setStreetViewConfigured(
+        typeof data.streetViewConfigured === "boolean" ? data.streetViewConfigured : null
+      );
+
+      // When the listing has no photos yet, automatically place verified AI-discovered photos onto Tab #6 (Photos)
+      if (
+        foundPhotos.length > 0 &&
+        props.onImportPhotos &&
+        (props.existingPhotoCount ?? 0) === 0
+      ) {
+        props.onImportPhotos(foundPhotos);
+        setAutoAddedToPhotosTab(true);
+        setImportedPhotosCount(foundPhotos.length);
+      }
 
       // On a fresh listing where the host hasn't edited Space & Amenities yet,
       // automatically apply verified HIGH/MEDIUM online matches so Tab 2 reflects the real unit specs right away.
@@ -213,16 +257,23 @@ export default function AiListingCopyCard(props: AiListingCopyCardProps) {
     }
   };
 
+  const togglePhotoSelection = (url: string) => {
+    setSelectedPhotoUrls((prev) =>
+      prev.includes(url) ? prev.filter((item) => item !== url) : [...prev, url]
+    );
+    setImportedPhotosCount(0);
+  };
+
   return (
     <section class="card bg-base-100 border border-secondary/35 shadow-sm p-5 space-y-4">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 class="font-bold text-base flex items-center gap-2">
-            <Sparkles class="w-4 h-4 text-secondary" /> AI Headline &amp; Description Writer
+            <Sparkles class="w-4 h-4 text-secondary" /> AI Listing Assistant
           </h2>
           <p class="text-xs opacity-75 mt-0.5">
-            Generate styled headlines &amp; descriptions and automatically look up your property's
-            capacity and amenities online from real-estate and vacation rental listings.
+            Look up your property&apos;s capacity, amenities &amp; photos online, discover nearby
+            attractions, and generate styled headlines &amp; descriptions in one click.
           </p>
         </div>
 
@@ -238,21 +289,21 @@ export default function AiListingCopyCard(props: AiListingCopyCardProps) {
           <ActionLabel
             pending={generating()}
             done={actionFb.isDone("generate")}
-            idle="Generate Headlines & Descriptions"
-            pendingText="Writing Options..."
-            doneText="Options Ready!"
+            idle="Generate Listing Details & Copy"
+            pendingText="Researching & Writing..."
+            doneText="Details & Copy Ready!"
             idleIcon={<Sparkles class="w-3.5 h-3.5" />}
           />
         </button>
       </div>
 
-      {/* Anchored directly under Generate Headlines & Descriptions button */}
+      {/* Anchored directly under Generate Listing Details & Copy button */}
       <Show when={hostPlusGateMsg()}>
         {(gateText) => (
           <div role="status">
             <AnchoredPlusCallout
               plan="HOST_PLUS"
-              featureName="AI Headline & Description Writer"
+              featureName="AI Listing Assistant"
               headline="Host Plus Feature"
               detail={gateText()}
               subscribeLabel="Upgrade to Host Plus"
@@ -391,6 +442,177 @@ export default function AiListingCopyCard(props: AiListingCopyCardProps) {
             </div>
           </div>
         )}
+      </Show>
+
+      {/* Found Property Photos (Street View & Verified Public Web Listings) */}
+      <Show when={discoveredPhotos().length > 0 && props.onImportPhotos}>
+        <div class="rounded-box border border-secondary/35 bg-secondary/5 p-3 space-y-2.5 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="font-bold flex flex-wrap items-center gap-1.5">
+              <ImagePlus class="w-3.5 h-3.5 text-secondary" />
+              Found Property Photos ({discoveredPhotos().length})
+              <Show when={autoAddedToPhotosTab()}>
+                <span class="badge badge-success badge-xs gap-1">
+                  <Check class="w-2.5 h-2.5" /> Added to Photos Tab (#6)
+                </span>
+              </Show>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <Show when={props.onOpenPhotosTab && (autoAddedToPhotosTab() || importedPhotosCount() > 0)}>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-xs text-[11px]"
+                  onClick={() => props.onOpenPhotosTab?.()}
+                >
+                  View on Photos Tab (#6)
+                </button>
+              </Show>
+              <Show when={!autoAddedToPhotosTab()}>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-xs text-[11px]"
+                  onClick={() => {
+                    if (selectedPhotoUrls().length === discoveredPhotos().length) {
+                      setSelectedPhotoUrls([]);
+                    } else {
+                      setSelectedPhotoUrls(discoveredPhotos().map((p) => p.url));
+                    }
+                    setImportedPhotosCount(0);
+                  }}
+                >
+                  {selectedPhotoUrls().length === discoveredPhotos().length
+                    ? "Clear Selection"
+                    : "Select All"}
+                </button>
+              </Show>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+            <For each={discoveredPhotos()}>
+              {(photo) => {
+                const isSelected = () => selectedPhotoUrls().includes(photo.url);
+                return (
+                  <button
+                    type="button"
+                    aria-pressed={isSelected() ? "true" : "false"}
+                    onClick={() => {
+                      if (!autoAddedToPhotosTab()) togglePhotoSelection(photo.url);
+                    }}
+                    class={`group relative rounded-box overflow-hidden border text-left transition ${
+                      isSelected()
+                        ? "border-secondary ring-2 ring-secondary/50 bg-base-100"
+                        : "border-base-300 bg-base-200 opacity-75 hover:opacity-100"
+                    }`}
+                  >
+                    <img
+                      src={photo.previewUrl}
+                      alt={photo.caption || `Property photo from ${photo.sourceLabel}`}
+                      class="w-full h-24 object-cover block"
+                      referrerpolicy="no-referrer"
+                      loading="lazy"
+                    />
+                    <span
+                      class={`absolute top-1.5 right-1.5 w-5 h-5 rounded-full flex items-center justify-center border ${
+                        isSelected()
+                          ? "bg-secondary text-secondary-content border-secondary"
+                          : "bg-base-100/80 border-base-300 text-transparent"
+                      }`}
+                    >
+                      <Check class="w-3 h-3" />
+                    </span>
+                    <div class="px-2 py-1 bg-base-100/95 text-[10px] font-medium truncate">
+                      {photo.sourceType === "STREET_VIEW"
+                        ? "Google Street View"
+                        : `Web: ${photo.sourceLabel}`}
+                    </div>
+                  </button>
+                );
+              }}
+            </For>
+          </div>
+
+          <Show
+            when={!autoAddedToPhotosTab()}
+            fallback={
+              <p class="text-[11px] opacity-80 pt-1 border-t border-secondary/20">
+                These photos were added to the <strong>Photos tab (#6)</strong>. Review them there
+                and remove any photo you don&apos;t own or have permission to use before publishing.
+              </p>
+            }
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-secondary/20">
+              <label class="flex items-center gap-2 cursor-pointer text-[11px]">
+                <input
+                  type="checkbox"
+                  class="checkbox checkbox-xs checkbox-secondary"
+                  checked={photoRightsConfirmed()}
+                  onChange={(e) => {
+                    setPhotoRightsConfirmed(e.currentTarget.checked);
+                    setImportedPhotosCount(0);
+                  }}
+                />
+                <span>
+                  I own or have permission to use the selected photos for this listing.
+                </span>
+              </label>
+
+              <button
+                type="button"
+                class={`btn btn-xs gap-1 shrink-0 ${
+                  importedPhotosCount() > 0 ? "btn-success" : "btn-secondary"
+                }`}
+                disabled={selectedPhotoUrls().length === 0 || !photoRightsConfirmed()}
+                onClick={() => {
+                  const selectedSet = new Set(selectedPhotoUrls());
+                  const chosen = discoveredPhotos().filter((p) => selectedSet.has(p.url));
+                  if (chosen.length === 0) return;
+                  props.onImportPhotos?.(chosen);
+                  setImportedPhotosCount(chosen.length);
+                }}
+              >
+                <Show
+                  when={importedPhotosCount() > 0}
+                  fallback={
+                    <>
+                      <ImagePlus class="w-3 h-3" />
+                      Add Selected to Photos Tab ({selectedPhotoUrls().length})
+                    </>
+                  }
+                >
+                  <Check class="w-3 h-3" />
+                  Added {importedPhotosCount()}{" "}
+                  {importedPhotosCount() === 1 ? "Photo" : "Photos"}!
+                </Show>
+              </button>
+            </div>
+          </Show>
+        </div>
+      </Show>
+
+      <Show
+        when={
+          headlines().length > 0 &&
+          discoveredPhotos().length === 0 &&
+          props.onImportPhotos
+        }
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded-box bg-base-200/60 border border-base-300 px-3 py-2 text-[11px]">
+          <span class="opacity-80">
+            {streetViewConfigured() === false
+              ? "No public listing photos could be downloaded for this address (many real estate sites block automated downloads). Upload photos on Tab #6 (Photos), or configure GOOGLE_MAPS_API_KEY on the API for automatic Street View exterior photos."
+              : "No public listing photos could be downloaded for this address — you can upload photos directly on Tab #6 (Photos)."}
+          </span>
+          <Show when={props.onOpenPhotosTab}>
+            <button
+              type="button"
+              class="btn btn-outline btn-xs shrink-0"
+              onClick={() => props.onOpenPhotosTab?.()}
+            >
+              Go to Photos Tab (#6)
+            </button>
+          </Show>
+        </div>
       </Show>
 
       {/* Nearby Attractions Considered */}

@@ -21,8 +21,10 @@ import {
 import { getApiBaseUrl } from "~/lib/api-config";
 import { useAuth } from "~/lib/auth-context";
 import {
+  formatFullStreetAddress,
   isLookupReadyPostalCode,
   lookupPropertyAddress,
+  splitStreetAndUnit,
   type AddressSuggestion,
 } from "~/lib/address-lookup";
 import StreetAddressAutocomplete from "~/components/forms/StreetAddressAutocomplete";
@@ -123,6 +125,7 @@ interface EditablePropertyPayload {
     description: string;
     propertyType: string;
     addressLine1: string;
+    addressLine2?: string | null;
     city: string;
     stateProvince: string;
     postalCode: string;
@@ -232,6 +235,7 @@ export default function EditPropertyPage() {
   const [description, setDescription] = createSignal("");
   const [propertyType, setPropertyType] = createSignal("entire_home");
   const [addressLine1, setAddressLine1] = createSignal("");
+  const [addressLine2, setAddressLine2] = createSignal("");
   const [city, setCity] = createSignal("");
   const [stateProvince, setStateProvince] = createSignal("");
   const [postalCode, setPostalCode] = createSignal("");
@@ -244,20 +248,29 @@ export default function EditPropertyPage() {
   let lastAutoLookupKey = "";
 
   const handleSelectAddressSuggestion = (suggestion: AddressSuggestion) => {
-    setAddressLine1(suggestion.addressLine1);
+    const typedUnit = splitStreetAndUnit(addressLine1()).unit;
+    const suggestionParts = splitStreetAndUnit(suggestion.addressLine1);
+    const formattedUnit = splitStreetAndUnit(suggestion.formattedAddress).unit;
+    const nextLine1 = suggestionParts.street || suggestion.addressLine1;
+    const preservedUnit = typedUnit ?? suggestionParts.unit ?? formattedUnit;
+
+    setAddressLine1(nextLine1);
+    if (preservedUnit) {
+      setAddressLine2(preservedUnit);
+    }
     setCity(suggestion.city);
     setStateProvince(suggestion.stateProvince);
     if (suggestion.postalCode) setPostalCode(suggestion.postalCode);
     if (suggestion.countryCode) setCountryCode(suggestion.countryCode);
     setLat(suggestion.lat.toFixed(6));
     setLng(suggestion.lng.toFixed(6));
-    lastAutoLookupKey = `${suggestion.addressLine1.trim().toLowerCase()}|${(
+    lastAutoLookupKey = `${nextLine1.trim().toLowerCase()}|${(
       suggestion.postalCode || postalCode()
     )
       .trim()
       .toLowerCase()}|${(suggestion.countryCode || countryCode() || "US").trim().toUpperCase()}`;
     setAddressLookupNote(
-      `Autofilled ${suggestion.addressLine1}, ${suggestion.city}, ${suggestion.stateProvince} & exact map coordinates.`
+      `Autofilled ${formatFullStreetAddress(nextLine1, preservedUnit ?? addressLine2())}, ${suggestion.city}, ${suggestion.stateProvince} & exact map coordinates.`
     );
     markDirty();
   };
@@ -408,6 +421,7 @@ export default function EditPropertyPage() {
         title: title().trim() || undefined,
         propertyType: propertyType(),
         addressLine1: addressLine1().trim() || undefined,
+        addressLine2: addressLine2().trim() || undefined,
         city: city().trim(),
         stateProvince: stateProvince().trim(),
         postalCode: postalCode().trim() || undefined,
@@ -531,6 +545,7 @@ export default function EditPropertyPage() {
         title: title().trim() || undefined,
         propertyType: propertyType(),
         addressLine1: addressLine1().trim() || undefined,
+        addressLine2: addressLine2().trim() || undefined,
         city: city().trim(),
         stateProvince: stateProvince().trim(),
         postalCode: postalCode().trim() || undefined,
@@ -818,6 +833,7 @@ export default function EditPropertyPage() {
           setDescription(p.description);
           setPropertyType(p.propertyType);
           setAddressLine1(p.addressLine1);
+          setAddressLine2(p.addressLine2 ?? "");
           setCity(p.city);
           setStateProvince(p.stateProvince);
           setPostalCode(p.postalCode);
@@ -1262,6 +1278,7 @@ export default function EditPropertyPage() {
           description: descriptionHtml,
           propertyType: propertyType(),
           addressLine1: addressLine1().trim(),
+          addressLine2: addressLine2().trim() || null,
           city: city().trim(),
           stateProvince: stateProvince().trim(),
           postalCode: postalCode().trim(),
@@ -1350,7 +1367,7 @@ export default function EditPropertyPage() {
 
   const composedAddress = () =>
     [
-      addressLine1().trim(),
+      formatFullStreetAddress(addressLine1(), addressLine2()),
       city().trim(),
       [stateProvince().trim(), postalCode().trim()].filter(Boolean).join(" "),
     ]
@@ -1361,7 +1378,13 @@ export default function EditPropertyPage() {
     if (draft.title) setTitle(draft.title);
     if (draft.descriptionHtml) setDescription(draft.descriptionHtml);
     if (draft.propertyType) setPropertyType(draft.propertyType);
-    if (draft.addressLine1) setAddressLine1(draft.addressLine1);
+    if (draft.addressLine1) {
+      const parsed = splitStreetAndUnit(draft.addressLine1);
+      setAddressLine1(parsed.street);
+      if (parsed.unit && !addressLine2().trim()) {
+        setAddressLine2(parsed.unit);
+      }
+    }
     if (draft.city) setCity(draft.city);
     if (draft.stateProvince) setStateProvince(draft.stateProvince);
     if (draft.postalCode) setPostalCode(draft.postalCode);
@@ -1379,7 +1402,11 @@ export default function EditPropertyPage() {
           roomLabel: b.roomLabel ?? null,
         }))
       );
-    } else if (draft.beds !== null || draft.maxGuests !== null) {
+    } else if (
+      draft.beds !== null ||
+      draft.maxGuests !== null ||
+      draft.bedrooms !== null
+    ) {
       setBedConfigurations(
         buildStarterBedConfigurations(
           draft.bedrooms ?? bedrooms(),
@@ -1400,49 +1427,54 @@ export default function EditPropertyPage() {
     }
     markDirty();
 
-    if (draft.photoUrls.length > 0 && params.id) {
-      const propertyId = params.id;
-      void (async () => {
-        setUploadingPhoto(true);
-        setPhotoFeedback(null);
-        let importedCount = 0;
-        try {
-          const token = await getIdToken();
-          for (const sourceUrl of draft.photoUrls.slice(0, 10)) {
-            const nextOrder = photos().length;
-            const res = await fetch(`${getApiBaseUrl()}/api/uploads/import-photo-url`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({
-                propertyId,
-                sourceUrl,
-                displayOrder: nextOrder,
-                isCover: nextOrder === 0,
-              }),
-            });
-            if (!res.ok) continue;
-            const attached = (await res.json()) as { photo?: EditablePropertyPhoto };
-            if (attached.photo) {
-              setPhotos((prev) => [...prev, attached.photo!]);
-              importedCount += 1;
-            }
-          }
-          if (importedCount > 0) {
-            setPhotoFeedback({
-              type: "success",
-              text: `Imported ${importedCount} photo${importedCount === 1 ? "" : "s"} from ${draft.source} into your gallery below.`,
-            });
-          }
-        } catch {
-          // Leave form text updates intact even if remote photo mirroring fails
-        } finally {
-          setUploadingPhoto(false);
-        }
-      })();
+    if (draft.photoUrls.length > 0) {
+      importRemotePhotoUrlsToProperty(draft.photoUrls, draft.source);
     }
+  };
+
+  const importRemotePhotoUrlsToProperty = (urls: string[], sourceLabel: string) => {
+    if (urls.length === 0 || !params.id) return;
+    const propertyId = params.id;
+    void (async () => {
+      setUploadingPhoto(true);
+      setPhotoFeedback(null);
+      let importedCount = 0;
+      try {
+        const token = await getIdToken();
+        for (const sourceUrl of urls.slice(0, 10)) {
+          const nextOrder = photos().length;
+          const res = await fetch(`${getApiBaseUrl()}/api/uploads/import-photo-url`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              propertyId,
+              sourceUrl,
+              displayOrder: nextOrder,
+              isCover: nextOrder === 0,
+            }),
+          });
+          if (!res.ok) continue;
+          const attached = (await res.json()) as { photo?: EditablePropertyPhoto };
+          if (attached.photo) {
+            setPhotos((prev) => [...prev, attached.photo!]);
+            importedCount += 1;
+          }
+        }
+        if (importedCount > 0) {
+          setPhotoFeedback({
+            type: "success",
+            text: `Imported ${importedCount} photo${importedCount === 1 ? "" : "s"} from ${sourceLabel} into your gallery below.`,
+          });
+        }
+      } catch {
+        // Leave form text updates intact even if remote photo mirroring fails
+      } finally {
+        setUploadingPhoto(false);
+      }
+    })();
   };
 
   const tabStatus = createMemo<ListPropertyTabStatusMap>(() => {
@@ -1673,6 +1705,23 @@ export default function EditPropertyPage() {
                       onSelectSuggestion={handleSelectAddressSuggestion}
                     />
                   </label>
+
+                  <label class="form-control sm:col-span-4">
+                    <span class="label-text text-xs font-semibold mb-1">
+                      Address Line 2 — Apt, Suite, Unit, or Building (Optional)
+                    </span>
+                    <input
+                      type="text"
+                      maxlength={255}
+                      placeholder="e.g. Unit #13, Apt 4B, Bldg 2, Suite 200"
+                      class="input input-bordered input-sm w-full"
+                      value={addressLine2()}
+                      onInput={(e) => {
+                        setAddressLine2(e.currentTarget.value);
+                        markDirty();
+                      }}
+                    />
+                  </label>
                 </div>
 
                 <Show when={lookingUpAddress() || addressLookupNote()}>
@@ -1769,7 +1818,7 @@ export default function EditPropertyPage() {
               {/* Optional AI Headline & Description Generator (Uses Address Above) */}
               <AiListingCopyCard
                 getIdToken={getIdToken}
-                addressLine1={addressLine1()}
+                addressLine1={formatFullStreetAddress(addressLine1(), addressLine2())}
                 city={city()}
                 stateProvince={stateProvince()}
                 postalCode={postalCode()}
@@ -1782,6 +1831,8 @@ export default function EditPropertyPage() {
                 amenities={selectedAmenities()}
                 vacationExperiences={selectedExperiences()}
                 currentTitle={title()}
+                existingPhotoCount={photos().length}
+                onOpenPhotosTab={() => setActiveTab("photos")}
                 onSelectHeadline={(next) => {
                   setTitle(next);
                   markDirty();
@@ -1813,6 +1864,12 @@ export default function EditPropertyPage() {
                     );
                   }
                   markDirty();
+                }}
+                onImportPhotos={(selected) => {
+                  importRemotePhotoUrlsToProperty(
+                    selected.map((p) => p.url),
+                    "AI Listing Assistant"
+                  );
                 }}
               />
 

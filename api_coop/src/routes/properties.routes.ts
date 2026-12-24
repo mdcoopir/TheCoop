@@ -272,6 +272,13 @@ const createPropertySchema = z
       }),
     propertyType: z.string().min(2).max(50),
     addressLine1: z.string().min(3).max(255),
+    addressLine2: z
+      .string()
+      .trim()
+      .max(255)
+      .nullable()
+      .optional()
+      .transform((val) => (val ? val : null)),
     city: z.string().min(2).max(100),
     stateProvince: z.string().min(2).max(100),
     postalCode: z.string().min(2).max(20),
@@ -515,6 +522,7 @@ async function prepareFederatedSearch(q: ValidatedSearchQuery): Promise<Prepared
       title: properties.title,
       propertyType: properties.propertyType,
       addressLine1: properties.addressLine1,
+      addressLine2: properties.addressLine2,
       city: properties.city,
       stateProvince: properties.stateProvince,
       postalCode: properties.postalCode,
@@ -571,6 +579,7 @@ async function prepareFederatedSearch(q: ValidatedSearchQuery): Promise<Prepared
         coverPhotoUrl: row.coverPhotoUrl,
         address: {
           addressLine1: row.addressLine1,
+          addressLine2: row.addressLine2,
           city: row.city,
           stateProvince: row.stateProvince,
           postalCode: row.postalCode,
@@ -624,6 +633,7 @@ async function prepareFederatedSearch(q: ValidatedSearchQuery): Promise<Prepared
           return db
             .select({
               addressLine1: properties.addressLine1,
+              addressLine2: properties.addressLine2,
               city: properties.city,
               stateProvince: properties.stateProvince,
               postalCode: properties.postalCode,
@@ -1022,6 +1032,7 @@ router.post(
 const generateListingCopyBodySchema = z
   .object({
     addressLine1: z.string().trim().max(255).nullable().optional(),
+    addressLine2: z.string().trim().max(255).nullable().optional(),
     city: z.string().trim().max(100).nullable().optional(),
     stateProvince: z.string().trim().max(100).nullable().optional(),
     postalCode: z.string().trim().max(20).nullable().optional(),
@@ -1074,7 +1085,13 @@ router.post(
       }
 
       const body = req.body as z.infer<typeof generateListingCopyBodySchema>;
-      const result = await generateListingCopy(body);
+      const fullAddressLine = [body.addressLine1?.trim(), body.addressLine2?.trim()]
+        .filter(Boolean)
+        .join(" ");
+      const result = await generateListingCopy({
+        ...body,
+        ...(fullAddressLine ? { addressLine1: fullAddressLine } : {}),
+      });
       return res.status(200).json(result);
     } catch (err) {
       next(err);
@@ -1156,6 +1173,7 @@ const aiPricingAgentEstimateSchema = z
     title: z.string().trim().max(150).optional(),
     propertyType: z.string().trim().min(2).max(50).default("entire_home"),
     addressLine1: z.string().trim().max(255).optional(),
+    addressLine2: z.string().trim().max(255).nullable().optional(),
     city: z.string().trim().max(100).default(""),
     stateProvince: z.string().trim().max(100).default(""),
     postalCode: z.string().trim().max(20).optional(),
@@ -1202,11 +1220,14 @@ router.post(
       }
 
       const body = req.body as z.infer<typeof aiPricingAgentEstimateSchema>;
+      const combinedBodyAddress = [body.addressLine1?.trim(), body.addressLine2?.trim()]
+        .filter(Boolean)
+        .join(" ");
       let propertyInput = {
         propertyId: body.propertyId ?? null,
         title: body.title ?? null,
         propertyType: body.propertyType,
-        addressLine1: body.addressLine1 ?? null,
+        addressLine1: combinedBodyAddress || null,
         city: body.city,
         stateProvince: body.stateProvince,
         postalCode: body.postalCode ?? null,
@@ -1229,6 +1250,7 @@ router.post(
             title: properties.title,
             propertyType: properties.propertyType,
             addressLine1: properties.addressLine1,
+            addressLine2: properties.addressLine2,
             city: properties.city,
             stateProvince: properties.stateProvince,
             postalCode: properties.postalCode,
@@ -1249,11 +1271,14 @@ router.post(
           return res.status(404).json({ error: "Property not found or unauthorized" });
         }
 
+        const combinedOwnedAddress = [owned.addressLine1?.trim(), owned.addressLine2?.trim()]
+          .filter(Boolean)
+          .join(" ");
         propertyInput = {
           propertyId: owned.id,
           title: body.title || owned.title,
           propertyType: body.propertyType || owned.propertyType,
-          addressLine1: body.addressLine1 || owned.addressLine1,
+          addressLine1: combinedBodyAddress || combinedOwnedAddress || null,
           city: body.city || owned.city,
           stateProvince: body.stateProvince || owned.stateProvince,
           postalCode: body.postalCode ?? owned.postalCode,
@@ -1645,6 +1670,7 @@ router.post(
           description: body.description,
           propertyType: body.propertyType,
           addressLine1: body.addressLine1,
+          addressLine2: body.addressLine2 ?? null,
           city: body.city,
           stateProvince: body.stateProvince,
           postalCode: body.postalCode,
@@ -1752,6 +1778,7 @@ router.get(
           description: properties.description,
           propertyType: properties.propertyType,
           addressLine1: properties.addressLine1,
+          addressLine2: properties.addressLine2,
           city: properties.city,
           stateProvince: properties.stateProvince,
           postalCode: properties.postalCode,
@@ -1910,6 +1937,7 @@ router.put(
           description: body.description,
           propertyType: body.propertyType,
           addressLine1: body.addressLine1,
+          addressLine2: body.addressLine2 ?? null,
           city: body.city,
           stateProvince: body.stateProvince,
           postalCode: body.postalCode,

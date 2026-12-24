@@ -567,10 +567,131 @@ function flattenJsonLdNodes(parsed: unknown): Record<string, unknown>[] {
       if (obj.mainEntity && typeof obj.mainEntity === "object") {
         visit(obj.mainEntity);
       }
+      if (obj.containsPlace && typeof obj.containsPlace === "object") {
+        visit(obj.containsPlace);
+      }
     }
   };
   visit(parsed);
   return nodes;
+}
+
+/**
+ * Extracts bedroom, bathroom, bed, and guest counts accurately from Airbnb/Vrbo/Zillow
+ * titles, meta descriptions, and pasted listing text without confusing "beds" with "bedrooms".
+ */
+function extractRoomCountsFromText(text: string): {
+  bedrooms: number | null;
+  bathrooms: number | null;
+  beds: number | null;
+  maxGuests: number | null;
+} {
+  let bedrooms: number | null = null;
+  let bathrooms: number | null = null;
+  let beds: number | null = null;
+  let maxGuests: number | null = null;
+
+  // Bedrooms: strictly bedroom(s)/bdrm(s)/br/bd — NEVER match "beds" as bedrooms
+  const bedroomMatch = /\b(\d{1,2})\s*(?:bedrooms?|bdrms?|br|bd)\b/i.exec(text);
+  if (bedroomMatch?.[1]) {
+    bedrooms = toOptionalPositiveInt(bedroomMatch[1], 20);
+  } else if (/\bstudio\b/i.test(text)) {
+    bedrooms = 0;
+  }
+
+  // Bathrooms: handle "1 full, 1 half bath", "1 private bath", "1.5 shared baths", "2 baths", "1 ba", "half-bath"
+  const fullAndHalfMatch =
+    /\b(\d{1,2})\s*full(?:\s*baths?)?\s*(?:,|&|and|\+)\s*(\d{1,2})\s*half\s*[- ]?baths?\b/i.exec(
+      text
+    );
+  if (fullAndHalfMatch?.[1] && fullAndHalfMatch[2]) {
+    bathrooms = toOptionalBathrooms(
+      Number(fullAndHalfMatch[1]) + Number(fullAndHalfMatch[2]) * 0.5
+    );
+  } else {
+    const bathMatch =
+      /\b(\d{1,2}(?:\.\d)?)\s*(?:(?:private|shared|dedicated|full|attached|en-?suite)\s+)?(?:bathrooms?|baths?|ba)\b/i.exec(
+        text
+      );
+    if (bathMatch?.[1]) {
+      bathrooms = toOptionalBathrooms(bathMatch[1]);
+    } else if (/\bhalf[- ]bath\b/i.test(text)) {
+      bathrooms = 0.5;
+    }
+  }
+
+  // Beds (distinct from bedrooms)
+  const bedsMatch = /\b(\d{1,2})\s*beds?\b/i.exec(text);
+  if (bedsMatch?.[1]) {
+    beds = toOptionalPositiveInt(bedsMatch[1], 100);
+  }
+
+  // Guests: supports both "4 guests" (Airbnb) and "sleeps 4" / "up to 4 guests" (Vrbo)
+  const guestMatch =
+    /\b(?:(?:sleeps|up to|max)\s*)?(\d{1,2})\s*guests?\b/i.exec(text) ??
+    /\b(?:sleeps|up to|max)\s*(\d{1,2})\b/i.exec(text);
+  if (guestMatch?.[1]) {
+    maxGuests = toOptionalPositiveInt(guestMatch[1], 60);
+  }
+
+  return { bedrooms, bathrooms, beds, maxGuests };
+}
+
+/**
+ * Extracts structured bedroom/bathroom/bed/guest counts from Airbnb's embedded
+ * deferred-state hydration JSON when present in raw listing HTML.
+ */
+function extractAirbnbEmbeddedRoomCountsFromHtml(html: string): {
+  bedrooms: number | null;
+  bathrooms: number | null;
+  beds: number | null;
+  maxGuests: number | null;
+} {
+  let bedrooms: number | null = null;
+  let bathrooms: number | null = null;
+  let beds: number | null = null;
+  let maxGuests: number | null = null;
+
+  const numBedroom =
+    /"(?:bedrooms|bedroomCount|numberOfBedrooms)"\s*:\s*(\d{1,2})\b/.exec(html);
+  if (numBedroom?.[1]) bedrooms = toOptionalPositiveInt(numBedroom[1], 20);
+
+  const numBathroom =
+    /"(?:bathrooms|bathroomCount|numberOfBathroomsTotal)"\s*:\s*(\d{1,2}(?:\.\d)?)\b/.exec(html);
+  if (numBathroom?.[1]) bathrooms = toOptionalBathrooms(numBathroom[1]);
+
+  const numBeds = /"(?:beds|bedCount)"\s*:\s*(\d{1,2})\b/.exec(html);
+  if (numBeds?.[1]) beds = toOptionalPositiveInt(numBeds[1], 100);
+
+  const numGuests = /"(?:personCapacity|guestCapacity|maxGuests)"\s*:\s*(\d{1,2})\b/.exec(html);
+  if (numGuests?.[1]) maxGuests = toOptionalPositiveInt(numGuests[1], 60);
+
+  // Also inspect Airbnb's overview labels (e.g. "bedroom_label":"1 bedroom", "bathroom_label":"1 bath")
+  const labelSnippets: string[] = [];
+  const labelRegex =
+    /"(?:bedroom_label|bathroom_label|bed_label|guest_label)"\s*:\s*"([^"]{2,40})"/gi;
+  let m: RegExpExecArray | null;
+  while ((m = labelRegex.exec(html)) !== null) {
+    if (m[1]) labelSnippets.push(m[1]);
+  }
+  const overviewMatch = /"overviewItems"\s*:\s*\[([\s\S]{1,1200}?)\]/i.exec(html);
+  if (overviewMatch?.[1]) {
+    const titleRegex = /"title"\s*:\s*"([^"]{2,40})"/gi;
+    let tm: RegExpExecArray | null;
+    while ((tm = titleRegex.exec(overviewMatch[1])) !== null) {
+      if (tm[1]) labelSnippets.push(tm[1]);
+    }
+  }
+
+  if (labelSnippets.length > 0) {
+    const fromLabels = extractRoomCountsFromText(labelSnippets.join(" · "));
+    if (bedrooms === null && fromLabels.bedrooms !== null) bedrooms = fromLabels.bedrooms;
+    if (bathrooms === null && fromLabels.bathrooms !== null) bathrooms = fromLabels.bathrooms;
+    if (beds === null && fromLabels.beds !== null) beds = fromLabels.beds;
+    if (maxGuests === null && fromLabels.maxGuests !== null) maxGuests = fromLabels.maxGuests;
+  }
+
+  return { bedrooms, bathrooms, beds, maxGuests };
 }
 
 export function isBotBlockedHtml(html: string): boolean {
@@ -729,10 +850,12 @@ export function parseListingHtml(
     }
   }
 
-  // 2. Fallback to OpenGraph / Twitter / standard meta tags
+  // 2. Fallback to OpenGraph / Twitter / standard meta tags & <title>
+  const htmlTitleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  const rawHtmlTitle = htmlTitleMatch?.[1] ? decodeHtmlEntities(htmlTitleMatch[1]) : null;
   const ogTitle = extractMetaContent(html, "og:title") ?? extractMetaContent(html, "twitter:title");
-  if (!draft.title && ogTitle) {
-    draft.title = ogTitle
+  if (!draft.title && (ogTitle ?? rawHtmlTitle)) {
+    draft.title = (ogTitle ?? rawHtmlTitle ?? "")
       .replace(/\s*[-|]\s*(Airbnb|Vrbo|Zillow).*$/i, "")
       .trim()
       .slice(0, 150);
@@ -749,23 +872,48 @@ export function parseListingHtml(
   const twImage = extractMetaContent(html, "twitter:image");
   if (twImage) collectImageUrls(twImage, imageSet);
 
-  // 3. Heuristic extraction from combined text (title + description)
-  const combinedText = [draft.title ?? "", rawDescription ?? "", ...extraAmenityText].join(" ");
-  if (draft.bedrooms === null) {
-    const m = /\b(\d{1,2})\s*(?:bed(?:room)?s?|br|bd)\b/i.exec(combinedText);
-    if (m?.[1]) draft.bedrooms = toOptionalPositiveInt(m[1], 20);
+  // 2b. Check Airbnb embedded hydration JSON for structured room counts
+  const embeddedCounts = extractAirbnbEmbeddedRoomCountsFromHtml(html);
+  if (draft.bedrooms === null && embeddedCounts.bedrooms !== null) {
+    draft.bedrooms = embeddedCounts.bedrooms;
   }
-  if (draft.bathrooms === null) {
-    const m = /\b(\d{1,2}(?:\.\d)?)\s*(?:bath(?:room)?s?|ba)\b/i.exec(combinedText);
-    if (m?.[1]) draft.bathrooms = toOptionalBathrooms(m[1]);
+  if (draft.bathrooms === null && embeddedCounts.bathrooms !== null) {
+    draft.bathrooms = embeddedCounts.bathrooms;
   }
-  if (draft.maxGuests === null) {
-    const m = /\b(?:sleeps|up to|max)\s*(\d{1,2})\s*(?:guests?)?\b/i.exec(combinedText);
-    if (m?.[1]) draft.maxGuests = toOptionalPositiveInt(m[1], 30);
+  if (draft.beds === null && embeddedCounts.beds !== null) {
+    draft.beds = embeddedCounts.beds;
+  }
+  if (draft.maxGuests === null && embeddedCounts.maxGuests !== null) {
+    draft.maxGuests = embeddedCounts.maxGuests;
+  }
+
+  // 3. Heuristic extraction from combined metadata & text (preserving og:title / <title> room summaries)
+  const roomSummaryText = [
+    ogTitle ?? "",
+    rawHtmlTitle ?? "",
+    ogDesc ?? "",
+    draft.title ?? "",
+    rawDescription ?? "",
+    ...extraAmenityText,
+  ].join(" ");
+  const textRoomCounts = extractRoomCountsFromText(roomSummaryText);
+  if (draft.bedrooms === null && textRoomCounts.bedrooms !== null) {
+    draft.bedrooms = textRoomCounts.bedrooms;
+  }
+  if (draft.bathrooms === null && textRoomCounts.bathrooms !== null) {
+    draft.bathrooms = textRoomCounts.bathrooms;
+  }
+  if (draft.beds === null && textRoomCounts.beds !== null) {
+    draft.beds = textRoomCounts.beds;
+  }
+  if (draft.maxGuests === null && textRoomCounts.maxGuests !== null) {
+    draft.maxGuests = textRoomCounts.maxGuests;
   }
   if (draft.beds === null && draft.bedrooms !== null) {
     draft.beds = Math.max(1, draft.bedrooms);
   }
+
+  const combinedText = [draft.title ?? "", rawDescription ?? "", ...extraAmenityText].join(" ");
 
   draft.amenities = extractAmenitiesFromText(combinedText);
   draft.propertyType = inferPropertyType(combinedText);
@@ -824,17 +972,16 @@ function getBransonClubhouseMockImport(
       countryCode: "US",
       lat: 36.6335,
       lng: -93.2685,
-      maxGuests: 6,
-      bedrooms: 2,
-      beds: 3,
+      maxGuests: 4,
+      bedrooms: 1,
+      beds: 2,
       bedConfigurations: [
         { bedType: "KING", quantity: 1, sleepCapacity: 2, roomLabel: "Primary Bedroom" },
-        { bedType: "QUEEN", quantity: 1, sleepCapacity: 2, roomLabel: "Bedroom 2" },
         { bedType: "SOFA_BED", quantity: 1, sleepCapacity: 2, roomLabel: "Living Room" },
       ],
-      bathrooms: 2,
-      nightlyRateDollars: 165,
-      cleaningFeeDollars: 95,
+      bathrooms: 1,
+      nightlyRateDollars: 129,
+      cleaningFeeDollars: 75,
       amenities,
       photoUrls: [
         "https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?auto=format&fit=crop&w=1400&q=85",
@@ -873,23 +1020,16 @@ function getBransonClubhouseMockImport(
       countryCode: "US",
       lat: 36.6335,
       lng: -93.2685,
-      maxGuests: 8,
-      bedrooms: 2,
-      beds: 4,
+      maxGuests: 4,
+      bedrooms: 1,
+      beds: 2,
       bedConfigurations: [
-        { bedType: "KING", quantity: 1, sleepCapacity: 2, roomLabel: "Primary Suite" },
-        { bedType: "QUEEN", quantity: 1, sleepCapacity: 2, roomLabel: "Guest Bedroom" },
-        {
-          bedType: "BUNK_TWIN_OVER_TWIN",
-          quantity: 1,
-          sleepCapacity: 2,
-          roomLabel: "Guest Bedroom",
-        },
+        { bedType: "KING", quantity: 1, sleepCapacity: 2, roomLabel: "Primary Bedroom" },
         { bedType: "SOFA_BED", quantity: 1, sleepCapacity: 2, roomLabel: "Living Room" },
       ],
-      bathrooms: 2,
-      nightlyRateDollars: 179,
-      cleaningFeeDollars: 90,
+      bathrooms: 1,
+      nightlyRateDollars: 125,
+      cleaningFeeDollars: 75,
       amenities,
       photoUrls: [
         "https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=1400&q=85",
@@ -900,14 +1040,14 @@ function getBransonClubhouseMockImport(
   }
 
   const amenities = ["wifi", "pool", "kitchen", "free_parking", "ac", "washer_dryer"];
-  const title = "257 Clubhouse Dr #13 — 2 Bed, 2 Bath Branson Golf-View Condo";
+  const title = "257 Clubhouse Dr #13 — 1 Bed, 1 Bath Branson Golf-View Condo";
   return {
     source: "ZILLOW",
     sourceUrl,
     title,
     descriptionHtml: formatDescriptionToRichHtml(
       title,
-      "Well-appointed 1,180 sq ft 2-bedroom, 2-bath condominium situated on Clubhouse Drive in Branson's Thousand Hills Golf Resort community. Highlights include vaulted living room ceilings, updated granite countertops, stainless steel appliances, jetted primary bath, in-unit washer and dryer, and a private deck overlooking the course.\n\nCommunity amenities feature an outdoor seasonal pool, indoor heated pool, clubhouse, and ample guest parking just minutes from Highway 76 entertainment, shopping, dining, and Table Rock Lake.",
+      "Well-appointed 1-bedroom, 1-bath condominium situated on Clubhouse Drive in Branson's Thousand Hills Golf Resort community. Highlights include vaulted living room ceilings, updated granite countertops, stainless steel appliances, jetted primary bath, in-unit washer and dryer, and a private deck overlooking the course.\n\nCommunity amenities feature an outdoor seasonal pool, indoor heated pool, clubhouse, and ample guest parking just minutes from Highway 76 entertainment, shopping, dining, and Table Rock Lake.",
       amenities
     ),
     propertyType: "condo",
@@ -918,17 +1058,16 @@ function getBransonClubhouseMockImport(
     countryCode: "US",
     lat: 36.6335,
     lng: -93.2685,
-    maxGuests: 5,
-    bedrooms: 2,
-    beds: 3,
+    maxGuests: 4,
+    bedrooms: 1,
+    beds: 2,
     bedConfigurations: [
       { bedType: "KING", quantity: 1, sleepCapacity: 2, roomLabel: "Primary Bedroom" },
-      { bedType: "QUEEN", quantity: 1, sleepCapacity: 2, roomLabel: "Bedroom 2" },
-      { bedType: "COUCH", quantity: 1, sleepCapacity: 1, roomLabel: "Living Area" },
+      { bedType: "SOFA_BED", quantity: 1, sleepCapacity: 2, roomLabel: "Living Area" },
     ],
-    bathrooms: 2,
-    nightlyRateDollars: 155,
-    cleaningFeeDollars: 85,
+    bathrooms: 1,
+    nightlyRateDollars: 120,
+    cleaningFeeDollars: 75,
     amenities,
     photoUrls: [
       "https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=1400&q=85",
@@ -1265,13 +1404,11 @@ function parsePastedTextFallback(params: {
   const cityStateMatch = /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*),\s*([A-Z]{2})(?:\s+(\d{5}))?\b/.exec(
     params.rawText
   );
-  const bedMatch = /\b(\d{1,2})\s*(?:bed(?:room)?s?|br|bd)\b/i.exec(params.rawText);
-  const bathMatch = /\b(\d{1,2}(?:\.\d)?)\s*(?:bath(?:room)?s?|ba)\b/i.exec(params.rawText);
-  const guestMatch = /\b(?:sleeps|up to|max)\s*(\d{1,2})\s*(?:guests?)?\b/i.exec(params.rawText);
+  const roomCounts = extractRoomCountsFromText(params.rawText);
   const rateMatch = /\$(\d{2,4})(?:\s*(?:\/|\sper\s)\s*night|\s*nightly)/i.exec(params.rawText);
 
   const bodyText = lines.length > 1 ? lines.slice(1).join("\n\n") : params.rawText;
-  const bedrooms = bedMatch?.[1] ? toOptionalPositiveInt(bedMatch[1], 20) : null;
+  const bedrooms = roomCounts.bedrooms;
   const extractedBeds = extractBedConfigurationsFromText(params.rawText);
   const bedSummary = summarizeBedConfigurations(extractedBeds);
 
@@ -1288,13 +1425,14 @@ function parsePastedTextFallback(params: {
     countryCode: "US",
     lat: null,
     lng: null,
-    maxGuests:
-      bedSummary?.maxGuests ??
-      (guestMatch?.[1] ? toOptionalPositiveInt(guestMatch[1], 60) : null),
+    maxGuests: bedSummary?.maxGuests ?? roomCounts.maxGuests,
     bedrooms,
-    beds: bedSummary?.totalBeds ?? (bedrooms !== null ? Math.max(1, bedrooms) : null),
+    beds:
+      bedSummary?.totalBeds ??
+      roomCounts.beds ??
+      (bedrooms !== null ? Math.max(1, bedrooms) : null),
     ...(extractedBeds.length > 0 ? { bedConfigurations: extractedBeds } : {}),
-    bathrooms: bathMatch?.[1] ? toOptionalBathrooms(bathMatch[1]) : null,
+    bathrooms: roomCounts.bathrooms,
     nightlyRateDollars: rateMatch?.[1] ? Number(rateMatch[1]) : null,
     cleaningFeeDollars: null,
     amenities,
@@ -1508,8 +1646,9 @@ function buildAddressAnchoredMockDraft(
 
   const descriptionPlain = `Welcome to your getaway at ${streetLabel} in ${cityLabel}, ${stateLabel}. Imported via ${source} test-mode lookup so you can review and customize the description, room counts, pricing, and photos before publishing.\n\nEnjoy comfortable living areas, a stocked kitchen, high-speed Wi-Fi, and easy access to top ${cityLabel} attractions.`;
 
+  const { bedConfigurations: _omitBeds, ...baseWithoutBeds } = base;
   return {
-    ...base,
+    ...baseWithoutBeds,
     sourceUrl: null,
     title: title.slice(0, 150),
     descriptionHtml: formatDescriptionToRichHtml(title, descriptionPlain, base.amenities),
@@ -1519,6 +1658,11 @@ function buildAddressAnchoredMockDraft(
     postalCode: parsed.postalCode ?? base.postalCode,
     lat: parsed.lat ?? base.lat,
     lng: parsed.lng ?? base.lng,
+    // Do not overwrite an unmatched property's real room counts with unrelated mock specs
+    bedrooms: null,
+    bathrooms: null,
+    beds: null,
+    maxGuests: null,
   };
 }
 

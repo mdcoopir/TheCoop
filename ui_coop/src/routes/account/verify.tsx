@@ -24,8 +24,10 @@ import {
 import { getClientAuth } from "~/lib/firebase";
 import { useAuth } from "~/lib/auth-context";
 import {
+  formatFullStreetAddress,
   isLookupReadyPostalCode,
   lookupPropertyAddress,
+  splitStreetAndUnit,
   type AddressSuggestion,
 } from "~/lib/address-lookup";
 import StreetAddressAutocomplete from "~/components/forms/StreetAddressAutocomplete";
@@ -169,18 +171,27 @@ export default function AccountVerifyPage() {
   let lastAutoLookupKey = "";
 
   const handleSelectProfileAddressSuggestion = (suggestion: AddressSuggestion) => {
-    setAddressLine1(suggestion.addressLine1);
+    const typedUnit = splitStreetAndUnit(addressLine1()).unit;
+    const suggestionParts = splitStreetAndUnit(suggestion.addressLine1);
+    const formattedUnit = splitStreetAndUnit(suggestion.formattedAddress).unit;
+    const nextLine1 = suggestionParts.street || suggestion.addressLine1;
+    const preservedUnit = typedUnit ?? suggestionParts.unit ?? formattedUnit;
+
+    setAddressLine1(nextLine1);
+    if (preservedUnit) {
+      setAddressLine2(preservedUnit);
+    }
     setCity(suggestion.city);
     setStateProvince(suggestion.stateProvince);
     if (suggestion.postalCode) setPostalCode(suggestion.postalCode);
     if (suggestion.countryCode) setCountryCode(suggestion.countryCode);
-    lastAutoLookupKey = `${suggestion.addressLine1.trim().toLowerCase()}|${(
+    lastAutoLookupKey = `${nextLine1.trim().toLowerCase()}|${(
       suggestion.postalCode || postalCode()
     )
       .trim()
       .toLowerCase()}|${(suggestion.countryCode || countryCode() || "US").trim().toUpperCase()}`;
     setAddressLookupNote(
-      `Autofilled ${suggestion.addressLine1}, ${suggestion.city}, ${suggestion.stateProvince}.`
+      `Autofilled ${formatFullStreetAddress(nextLine1, preservedUnit ?? addressLine2())}, ${suggestion.city}, ${suggestion.stateProvince}.`
     );
   };
 

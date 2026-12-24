@@ -182,8 +182,10 @@ describe("listing-import.service (Vrbo, Airbnb, Zillow)", () => {
       assert.equal(vrboRes.draft.stateProvince, "MO");
       assert.equal(vrboRes.draft.postalCode, "65616");
       assert.equal(vrboRes.draft.propertyType, "condo");
-      assert.equal(vrboRes.draft.maxGuests, 6);
-      assert.equal(vrboRes.draft.bedConfigurations?.length, 3);
+      assert.equal(vrboRes.draft.bedrooms, 1);
+      assert.equal(vrboRes.draft.bathrooms, 1);
+      assert.equal(vrboRes.draft.maxGuests, 4);
+      assert.equal(vrboRes.draft.bedConfigurations?.length, 2);
       assert.ok(vrboRes.draft.photoUrls.length >= 3);
 
       const airbnbRes = await importListingByAddress({
@@ -194,11 +196,10 @@ describe("listing-import.service (Vrbo, Airbnb, Zillow)", () => {
       assert.equal(airbnbRes.warnings.length, 0);
       assert.equal(airbnbRes.draft.source, "AIRBNB");
       assert.equal(airbnbRes.draft.city, "Branson");
-      assert.equal(airbnbRes.draft.maxGuests, 8);
-      assert.equal(airbnbRes.draft.bedConfigurations?.length, 4);
-      assert.ok(
-        airbnbRes.draft.bedConfigurations?.some((b) => b.bedType === "BUNK_TWIN_OVER_TWIN")
-      );
+      assert.equal(airbnbRes.draft.bedrooms, 1);
+      assert.equal(airbnbRes.draft.bathrooms, 1);
+      assert.equal(airbnbRes.draft.maxGuests, 4);
+      assert.equal(airbnbRes.draft.bedConfigurations?.length, 2);
 
       const zillowRes = await importListingByAddress({
         source: "ZILLOW",
@@ -208,8 +209,10 @@ describe("listing-import.service (Vrbo, Airbnb, Zillow)", () => {
       assert.equal(zillowRes.warnings.length, 0);
       assert.equal(zillowRes.draft.source, "ZILLOW");
       assert.equal(zillowRes.draft.city, "Branson");
-      assert.equal(zillowRes.draft.maxGuests, 5);
-      assert.equal(zillowRes.draft.bedConfigurations?.length, 3);
+      assert.equal(zillowRes.draft.bedrooms, 1);
+      assert.equal(zillowRes.draft.bathrooms, 1);
+      assert.equal(zillowRes.draft.maxGuests, 4);
+      assert.equal(zillowRes.draft.bedConfigurations?.length, 2);
 
       // Also verify mock:// URL samples for Branson #13
       const mockUrlRes = await importListingFromUrl("mock://airbnb/branson-clubhouse-13");
@@ -218,8 +221,43 @@ describe("listing-import.service (Vrbo, Airbnb, Zillow)", () => {
       assert.equal(mockUrlRes.draft.city, "Branson");
       assert.equal(mockUrlRes.draft.stateProvince, "MO");
       assert.equal(mockUrlRes.draft.postalCode, "65616");
+      assert.equal(mockUrlRes.draft.bedrooms, 1);
+      assert.equal(mockUrlRes.draft.bathrooms, 1);
     } finally {
       (env as any).APP_ENV = prev;
     }
+  });
+
+  it("accurately parses Airbnb HTML & pasted text without confusing beds with bedrooms", async () => {
+    const airbnbHtml = `<!doctype html><html><head>
+      <title>Golf-View Condo - Condos for Rent in Branson, Missouri - Airbnb</title>
+      <meta property="og:title" content="Golf-View Condo · ★4.96 · 1 bedroom · 2 beds · 1 private bath" />
+      <meta property="og:description" content="4 guests · 1 bedroom · 2 beds · 1 private bath. Cozy Branson retreat with Wi-Fi and pool." />
+      <script id="data-deferred-state" type="application/json">{"personCapacity":4,"bedrooms":1,"beds":2,"bathrooms":1}</script>
+    </head><body></body></html>`;
+
+    const parsedHtml = parseListingHtml(
+      airbnbHtml,
+      "AIRBNB",
+      "https://www.airbnb.com/rooms/123456789"
+    );
+    assert.equal(parsedHtml.draft.bedrooms, 1);
+    assert.equal(parsedHtml.draft.bathrooms, 1);
+    assert.equal(parsedHtml.draft.beds, 2);
+    assert.equal(parsedHtml.draft.maxGuests, 4);
+
+    // Ensure "Studio · 2 beds · 1.5 shared baths" is 0 bedrooms, 1.5 baths (never 2 bedrooms!)
+    const studioTextRes = await importListingFromPastedText({
+      source: "AIRBNB",
+      rawText:
+        "Downtown Loft\nStudio · 2 beds · 1.5 shared baths · 4 guests in Austin, TX 78701. Fast Wi-Fi.",
+      generateContent: (async () => {
+        throw new Error("Vertex AI disabled in unit test");
+      }) as any,
+    });
+    assert.equal(studioTextRes.draft.bedrooms, 0);
+    assert.equal(studioTextRes.draft.bathrooms, 1.5);
+    assert.equal(studioTextRes.draft.beds, 2);
+    assert.equal(studioTextRes.draft.maxGuests, 4);
   });
 });

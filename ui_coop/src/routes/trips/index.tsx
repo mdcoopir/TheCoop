@@ -23,6 +23,7 @@ import {
 import { useAuth } from "~/lib/auth-context";
 import { formatUsd } from "~/lib/platform-pricing";
 import { formatUsDate } from "~/lib/date-format";
+import { formatFullStreetAddress } from "~/lib/address-lookup";
 import { ActionLabel } from "~/components/ui/ActionLabel";
 import { createActionFeedback } from "~/lib/action-feedback";
 import {
@@ -91,6 +92,7 @@ interface GuestBooking {
   propertyState: string;
   maxGuests?: number;
   addressLine1: string | null;
+  addressLine2?: string | null;
   checkIn: string;
   checkOut: string;
   guestCount: number;
@@ -863,7 +865,9 @@ export default function GuestTripsPage() {
               </h3>
               <p class="text-xs opacity-75 flex items-center gap-1 mt-0.5">
                 <MapPin class="w-3.5 h-3.5 shrink-0" />
-                {trip.addressLine1 ? `${trip.addressLine1}, ` : ""}
+                {trip.addressLine1
+                  ? `${formatFullStreetAddress(trip.addressLine1, trip.addressLine2)}, `
+                  : ""}
                 {trip.propertyCity}, {trip.propertyState}
               </p>
             </div>
