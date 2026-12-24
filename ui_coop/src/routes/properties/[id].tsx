@@ -1,6 +1,6 @@
 import { getApiBaseUrl } from "~/lib/api-config";
 import { For, Show, createEffect, createSignal } from "solid-js";
-import { useParams, useNavigate } from "@solidjs/router";
+import { useParams, useNavigate, useSearchParams } from "@solidjs/router";
 import StripePaymentForm from "~/components/checkout/StripePaymentForm";
 import PayPalVenmoButtons from "~/components/checkout/PayPalVenmoButtons";
 import { Title, Meta } from "@solidjs/meta";
@@ -88,6 +88,14 @@ interface PropertyDetailResponse {
   previewMode?: boolean;
   hostStripeConnected?: boolean;
   photos: PropertyPhoto[];
+  activePhotoSeason?: {
+    id: string;
+    name: string;
+    startMonth: number;
+    startDay: number;
+    endMonth: number;
+    endDay: number;
+  } | null;
   journalHighlights?: Array<{
     id: string;
     headline: string;
@@ -106,6 +114,7 @@ interface PropertyDetailResponse {
 
 export default function PropertyDetailPage() {
   const params = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user, firebaseUser, loading: authLoading, getIdToken } = useAuth();
 
@@ -169,12 +178,13 @@ export default function PropertyDetailPage() {
   createEffect(
     () => ({
       id: params.id ?? "",
+      checkIn: typeof searchParams.checkIn === "string" ? searchParams.checkIn : "",
       authReady: !authLoading(),
       uid: firebaseUser()?.uid ?? "",
       userId: user()?.id ?? "",
       tick: reloadTick(),
     }),
-    ({ id, authReady, uid }) => {
+    ({ id, checkIn, authReady, uid }) => {
       if (!id) {
         setData(null);
         setNotFound(true);
@@ -199,7 +209,11 @@ export default function PropertyDetailPage() {
               headers.Authorization = `Bearer ${token}`;
             }
           }
-          const res = await fetch(`${getApiBaseUrl()}/api/properties/${id}`, {
+          const querySuffix =
+            checkIn && /^\d{4}-\d{2}-\d{2}$/.test(checkIn)
+              ? `?checkIn=${encodeURIComponent(checkIn)}`
+              : "";
+          const res = await fetch(`${getApiBaseUrl()}/api/properties/${id}${querySuffix}`, {
             headers,
             signal: controller.signal,
           });
@@ -675,6 +689,13 @@ export default function PropertyDetailPage() {
                                 alt={photo().caption ?? prop().title}
                                 class="w-full h-full object-cover"
                               />
+                              <Show when={detail().activePhotoSeason}>
+                                {(season) => (
+                                  <div class="absolute top-3 left-3 rounded-full bg-base-100/90 backdrop-blur-sm px-2.5 py-0.5 text-xs font-semibold shadow-sm border border-base-300">
+                                    {season().name} Gallery
+                                  </div>
+                                )}
+                              </Show>
                               <Show when={photo().caption}>
                                 {(caption) => (
                                   <div class="absolute bottom-3 left-3 max-w-[75%] rounded-lg bg-base-100/85 backdrop-blur-sm px-2.5 py-1 text-xs font-medium shadow-sm truncate">

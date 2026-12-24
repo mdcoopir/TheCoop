@@ -1,10 +1,10 @@
 import { Router, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { env } from "../config/env.js";
 import { db } from "../db/index.js";
-import { properties, propertyPhotos } from "../db/schema.js";
+import { properties, propertyPhotos, propertyPhotoSeasons } from "../db/schema.js";
 import {
   mediaBucket,
   extensionFromContentType,
@@ -18,6 +18,7 @@ import {
 } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
 import { validateSafePhotoImportUrl } from "../services/listing-import.service.js";
+import { isValidMonthDay } from "../services/seasonal-photos.service.js";
 
 const router = Router();
 
@@ -58,6 +59,41 @@ const deletePhotoParamsSchema = z.object({
   propertyId: z.string().uuid(),
   photoId: z.string().uuid(),
 });
+
+const propertyIdOnlyParamsSchema = z.object({
+  propertyId: z.string().uuid(),
+});
+
+const seasonParamsSchema = z.object({
+  propertyId: z.string().uuid(),
+  seasonId: z.string().uuid(),
+});
+
+const reorderPhotosBodySchema = z.object({
+  photoIds: z.array(z.string().uuid()).min(1).max(100),
+});
+
+const photoSeasonBodySchema = z
+  .object({
+    name: z.string().trim().min(1, "Season name is required").max(80),
+    startMonth: z.coerce.number().int().min(1).max(12),
+    startDay: z.coerce.number().int().min(1).max(31),
+    endMonth: z.coerce.number().int().min(1).max(12),
+    endDay: z.coerce.number().int().min(1).max(31),
+    heroPhotoId: z.string().uuid().nullable().optional(),
+    photoOrder: z.array(z.string().uuid()).max(100).default([]),
+    displayOrder: z.coerce.number().int().min(0).max(100).optional(),
+  })
+  .refine((d) => isValidMonthDay(d.startMonth, d.startDay), {
+    message: "Invalid start month/day",
+    path: ["startDay"],
+  })
+  .refine((d) => isValidMonthDay(d.endMonth, d.endDay), {
+    message: "Invalid end month/day",
+    path: ["endDay"],
+  });
+
+const MAX_PHOTO_SEASONS_PER_PROPERTY = 12;
 
 const importPhotoUrlSchema = z.object({
   propertyId: z.string().uuid(),
@@ -451,6 +487,286 @@ router.post(
       });
 
       return res.status(201).json({ photo: createdPhoto });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// ===========================================================================
+// 6. REORDER DEFAULT PROPERTY PHOTOS
+// ===========================================================================
+router.patch(
+  "/property-photos/:propertyId/order",
+  requireAuth,
+  validate({ params: propertyIdOnlyParamsSchema, body: reorderPhotosBodySchema }),
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const user = req.currentUser;
+      if (!user) return res.status(401).json({ error: "User profile not found" });
+
+      const { propertyId } = req.params as z.infer<typeof propertyIdOnlyParamsSchema>;
+      const { photoIds } = req.body as z.infer<typeof reorderPhotosBodySchema>;
+
+      const [owned] = await db
+        .select({ id: properties.id, hostId: properties.hostId })
+        .from(properties)
+        .where(eq(properties.id, propertyId))
+        .limit(1);
+
+      if (!owned || (owned.hostId !== user.id && user.role !== "ADMIN")) {
+        return res.status(404).json({ error: "Property not found or unauthorized" });
+      }
+
+      const existing = await db
+        .select({ id: propertyPhotos.id })
+        .from(propertyPhotos)
+        .where(eq(propertyPhotos.propertyId, owned.id))
+        .orderBy(asc(propertyPhotos.displayOrder));
+
+      const existingSet = new Set(existing.map((p) => p.id));
+      const dedupedOrder = [
+        ...Array.from(new Set(photoIds)).filter((id) => existingSet.has(id)),
+        ...existing.map((p) => p.id).filter((id) => !photoIds.includes(id)),
+      ];
+
+      await db.transaction(async (tx) => {
+        for (let idx = 0; idx < dedupedOrder.length; idx++) {
+          const id = dedupedOrder[idx]!;
+          await tx
+            .update(propertyPhotos)
+            .set({ displayOrder: idx })
+            .where(and(eq(propertyPhotos.id, id), eq(propertyPhotos.propertyId, owned.id)));
+        }
+      });
+
+      const updated = await db
+        .select()
+        .from(propertyPhotos)
+        .where(eq(propertyPhotos.propertyId, owned.id))
+        .orderBy(asc(propertyPhotos.displayOrder));
+
+      return res.status(200).json({ photos: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// ===========================================================================
+// 7. SEASONAL HERO PHOTO & CUSTOM GALLERY ORDER (HOST-DEFINED SEASONS)
+// ===========================================================================
+router.get(
+  "/property-photos/:propertyId/seasons",
+  requireAuth,
+  validate({ params: propertyIdOnlyParamsSchema }),
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const user = req.currentUser;
+      if (!user) return res.status(401).json({ error: "User profile not found" });
+
+      const { propertyId } = req.params as z.infer<typeof propertyIdOnlyParamsSchema>;
+      const [owned] = await db
+        .select({ id: properties.id, hostId: properties.hostId })
+        .from(properties)
+        .where(eq(properties.id, propertyId))
+        .limit(1);
+
+      if (!owned || (owned.hostId !== user.id && user.role !== "ADMIN")) {
+        return res.status(404).json({ error: "Property not found or unauthorized" });
+      }
+
+      const seasons = await db
+        .select()
+        .from(propertyPhotoSeasons)
+        .where(eq(propertyPhotoSeasons.propertyId, owned.id))
+        .orderBy(asc(propertyPhotoSeasons.displayOrder), asc(propertyPhotoSeasons.createdAt))
+        .catch((err: any) => {
+          if (err?.code === "42P01") return [];
+          throw err;
+        });
+
+      return res.status(200).json({ seasons });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  "/property-photos/:propertyId/seasons",
+  requireAuth,
+  validate({ params: propertyIdOnlyParamsSchema, body: photoSeasonBodySchema }),
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const user = req.currentUser;
+      if (!user) return res.status(401).json({ error: "User profile not found" });
+
+      const { propertyId } = req.params as z.infer<typeof propertyIdOnlyParamsSchema>;
+      const body = req.body as z.infer<typeof photoSeasonBodySchema>;
+
+      const [owned] = await db
+        .select({ id: properties.id, hostId: properties.hostId })
+        .from(properties)
+        .where(eq(properties.id, propertyId))
+        .limit(1);
+
+      if (!owned || (owned.hostId !== user.id && user.role !== "ADMIN")) {
+        return res.status(404).json({ error: "Property not found or unauthorized" });
+      }
+
+      const existingSeasons = await db
+        .select({ id: propertyPhotoSeasons.id })
+        .from(propertyPhotoSeasons)
+        .where(eq(propertyPhotoSeasons.propertyId, owned.id));
+
+      if (existingSeasons.length >= MAX_PHOTO_SEASONS_PER_PROPERTY) {
+        return res.status(400).json({
+          error: `You can define up to ${MAX_PHOTO_SEASONS_PER_PROPERTY} photo seasons per property.`,
+        });
+      }
+
+      const propertyPhotoRows = await db
+        .select({ id: propertyPhotos.id })
+        .from(propertyPhotos)
+        .where(eq(propertyPhotos.propertyId, owned.id));
+      const validPhotoIds = new Set(propertyPhotoRows.map((p) => p.id));
+
+      const heroPhotoId =
+        body.heroPhotoId && validPhotoIds.has(body.heroPhotoId) ? body.heroPhotoId : null;
+      const cleanedOrder = Array.from(new Set(body.photoOrder)).filter((id) =>
+        validPhotoIds.has(id)
+      );
+      const finalOrder = heroPhotoId
+        ? [heroPhotoId, ...cleanedOrder.filter((id) => id !== heroPhotoId)]
+        : cleanedOrder;
+
+      const [created] = await db
+        .insert(propertyPhotoSeasons)
+        .values({
+          propertyId: owned.id,
+          name: body.name,
+          startMonth: body.startMonth,
+          startDay: body.startDay,
+          endMonth: body.endMonth,
+          endDay: body.endDay,
+          heroPhotoId: heroPhotoId ?? finalOrder[0] ?? null,
+          photoOrder: finalOrder,
+          displayOrder: body.displayOrder ?? existingSeasons.length,
+        })
+        .returning();
+
+      return res.status(201).json({ season: created });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.put(
+  "/property-photos/:propertyId/seasons/:seasonId",
+  requireAuth,
+  validate({ params: seasonParamsSchema, body: photoSeasonBodySchema }),
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const user = req.currentUser;
+      if (!user) return res.status(401).json({ error: "User profile not found" });
+
+      const { propertyId, seasonId } = req.params as z.infer<typeof seasonParamsSchema>;
+      const body = req.body as z.infer<typeof photoSeasonBodySchema>;
+
+      const [owned] = await db
+        .select({ id: properties.id, hostId: properties.hostId })
+        .from(properties)
+        .where(eq(properties.id, propertyId))
+        .limit(1);
+
+      if (!owned || (owned.hostId !== user.id && user.role !== "ADMIN")) {
+        return res.status(404).json({ error: "Property not found or unauthorized" });
+      }
+
+      const propertyPhotoRows = await db
+        .select({ id: propertyPhotos.id })
+        .from(propertyPhotos)
+        .where(eq(propertyPhotos.propertyId, owned.id));
+      const validPhotoIds = new Set(propertyPhotoRows.map((p) => p.id));
+
+      const heroPhotoId =
+        body.heroPhotoId && validPhotoIds.has(body.heroPhotoId) ? body.heroPhotoId : null;
+      const cleanedOrder = Array.from(new Set(body.photoOrder)).filter((id) =>
+        validPhotoIds.has(id)
+      );
+      const finalOrder = heroPhotoId
+        ? [heroPhotoId, ...cleanedOrder.filter((id) => id !== heroPhotoId)]
+        : cleanedOrder;
+
+      const [updated] = await db
+        .update(propertyPhotoSeasons)
+        .set({
+          name: body.name,
+          startMonth: body.startMonth,
+          startDay: body.startDay,
+          endMonth: body.endMonth,
+          endDay: body.endDay,
+          heroPhotoId: heroPhotoId ?? finalOrder[0] ?? null,
+          photoOrder: finalOrder,
+          ...(body.displayOrder !== undefined ? { displayOrder: body.displayOrder } : {}),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(propertyPhotoSeasons.id, seasonId),
+            eq(propertyPhotoSeasons.propertyId, owned.id)
+          )
+        )
+        .returning();
+
+      if (!updated) {
+        return res.status(404).json({ error: "Photo season not found" });
+      }
+
+      return res.status(200).json({ season: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.delete(
+  "/property-photos/:propertyId/seasons/:seasonId",
+  requireAuth,
+  validate({ params: seasonParamsSchema }),
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const user = req.currentUser;
+      if (!user) return res.status(401).json({ error: "User profile not found" });
+
+      const { propertyId, seasonId } = req.params as z.infer<typeof seasonParamsSchema>;
+      const [owned] = await db
+        .select({ id: properties.id, hostId: properties.hostId })
+        .from(properties)
+        .where(eq(properties.id, propertyId))
+        .limit(1);
+
+      if (!owned || (owned.hostId !== user.id && user.role !== "ADMIN")) {
+        return res.status(404).json({ error: "Property not found or unauthorized" });
+      }
+
+      const [deleted] = await db
+        .delete(propertyPhotoSeasons)
+        .where(
+          and(
+            eq(propertyPhotoSeasons.id, seasonId),
+            eq(propertyPhotoSeasons.propertyId, owned.id)
+          )
+        )
+        .returning({ id: propertyPhotoSeasons.id });
+
+      if (!deleted) {
+        return res.status(404).json({ error: "Photo season not found" });
+      }
+
+      return res.status(200).json({ deletedId: deleted.id });
     } catch (err) {
       next(err);
     }

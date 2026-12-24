@@ -2444,9 +2444,11 @@ export default function NewPropertyPage() {
                   <h2 class="font-bold text-base flex items-center gap-2">
                     <ImagePlus class="w-4 h-4 text-primary" /> 6. Property Photos
                   </h2>
-                  <p class="text-xs opacity-70">
-                    The first photo selected will be set as your cover photo.
-                  </p>
+                    <p class="text-xs opacity-70">
+                      The first photo selected will be set as your cover photo. After creating your
+                      listing, you can also define custom seasons (like Winter or Summer) on the Edit
+                      Listing page to set a seasonal hero photo and custom photo order.
+                    </p>
                 </div>
 
                 <label class="btn btn-outline btn-sm cursor-pointer">

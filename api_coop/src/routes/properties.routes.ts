@@ -7,6 +7,7 @@ import {
   bookings,
   properties,
   propertyPhotos,
+  propertyPhotoSeasons,
   propertyCalendarBlocks,
   propertyJournalHighlights,
   propertyRateOverrides,
@@ -55,6 +56,11 @@ import {
   bedConfigurationItemSchema,
   summarizeBedConfigurations,
 } from "../services/bed-configurations.service.js";
+import {
+  findActivePhotoSeason,
+  resolveSeasonalCoverPhotoUrl,
+  resolveSeasonalPhotos,
+} from "../services/seasonal-photos.service.js";
 import {
   runAiPricingAgentEstimate,
   runAiSeasonPricingAgent,
@@ -552,8 +558,79 @@ async function prepareFederatedSearch(q: ValidatedSearchQuery): Promise<Prepared
     )
     .limit(fetchLimit)
     .offset(q.includeExternal ? 0 : q.offset)
-    .then((rows): FederatedSearchListing[] => {
+    .then(async (rows): Promise<FederatedSearchListing[]> => {
       const nowMs = Date.now();
+      const targetPhotoDate = q.checkIn ?? new Date();
+      const seasonalCoverByPropId = new Map<string, string>();
+
+      if (rows.length > 0) {
+        try {
+          const propIds = rows.map((r) => r.id);
+          const rawSeasons = await db
+            .select()
+            .from(propertyPhotoSeasons)
+            .where(inArray(propertyPhotoSeasons.propertyId, propIds))
+            .orderBy(asc(propertyPhotoSeasons.displayOrder), asc(propertyPhotoSeasons.createdAt));
+
+          const allSeasons = Array.isArray(rawSeasons)
+            ? rawSeasons.filter(
+                (s) =>
+                  s &&
+                  typeof s.propertyId === "string" &&
+                  typeof s.startMonth === "number" &&
+                  typeof s.endMonth === "number"
+              )
+            : [];
+
+          if (allSeasons.length > 0) {
+            const seasonsByProp = new Map<string, typeof allSeasons>();
+            for (const s of allSeasons) {
+              const list = seasonsByProp.get(s.propertyId) ?? [];
+              list.push(s);
+              seasonsByProp.set(s.propertyId, list);
+            }
+
+            const matchedPropIds: string[] = [];
+            for (const [propId, sList] of seasonsByProp.entries()) {
+              if (findActivePhotoSeason(sList, targetPhotoDate)) {
+                matchedPropIds.push(propId);
+              }
+            }
+
+            if (matchedPropIds.length > 0) {
+              const matchedPhotos = await db
+                .select({
+                  id: propertyPhotos.id,
+                  propertyId: propertyPhotos.propertyId,
+                  storageUrl: propertyPhotos.storageUrl,
+                  displayOrder: propertyPhotos.displayOrder,
+                  isCover: propertyPhotos.isCover,
+                })
+                .from(propertyPhotos)
+                .where(inArray(propertyPhotos.propertyId, matchedPropIds));
+
+              const photosByProp = new Map<string, typeof matchedPhotos>();
+              for (const p of matchedPhotos) {
+                const list = photosByProp.get(p.propertyId) ?? [];
+                list.push(p);
+                photosByProp.set(p.propertyId, list);
+              }
+
+              for (const propId of matchedPropIds) {
+                const url = resolveSeasonalCoverPhotoUrl(
+                  photosByProp.get(propId) ?? [],
+                  seasonsByProp.get(propId) ?? [],
+                  targetPhotoDate
+                );
+                if (url) seasonalCoverByPropId.set(propId, url);
+              }
+            }
+          }
+        } catch {
+          // Gracefully fall back to default cover photo if photo seasons table is not yet migrated
+        }
+      }
+
       return rows.map((row) => ({
         id: row.id,
         source: "VMP",
@@ -576,7 +653,7 @@ async function prepareFederatedSearch(q: ValidatedSearchQuery): Promise<Prepared
           row.distanceMiles === null || row.distanceMiles === undefined
             ? null
             : Number(row.distanceMiles),
-        coverPhotoUrl: row.coverPhotoUrl,
+        coverPhotoUrl: seasonalCoverByPropId.get(row.id) ?? row.coverPhotoUrl,
         address: {
           addressLine1: row.addressLine1,
           addressLine2: row.addressLine2,
@@ -1397,12 +1474,23 @@ router.get(
         externalCalendarSyncedAt: property.externalCalendarSyncedAt,
       });
 
-      const [photos, blocks, rateOverrides, journalHighlights, taxRules] = await Promise.all([
+      const [photos, photoSeasons, blocks, rateOverrides, journalHighlights, taxRules] = await Promise.all([
         db
           .select()
           .from(propertyPhotos)
           .where(eq(propertyPhotos.propertyId, id))
           .orderBy(asc(propertyPhotos.displayOrder)),
+        (async () => {
+          try {
+            return await db
+              .select()
+              .from(propertyPhotoSeasons)
+              .where(eq(propertyPhotoSeasons.propertyId, id))
+              .orderBy(asc(propertyPhotoSeasons.displayOrder), asc(propertyPhotoSeasons.createdAt));
+          } catch {
+            return [];
+          }
+        })(),
         db
           .select({
             id: propertyCalendarBlocks.id,
@@ -1467,6 +1555,11 @@ router.get(
           .catch(() => []),
       ]);
 
+      const rawCheckIn = typeof req.query.checkIn === "string" ? req.query.checkIn.trim() : null;
+      const targetPhotoDate =
+        rawCheckIn && /^\d{4}-\d{2}-\d{2}$/.test(rawCheckIn) ? rawCheckIn : new Date();
+      const resolvedGallery = resolveSeasonalPhotos(photos, photoSeasons, targetPhotoDate);
+
       const {
         airbnbIcalUrl: _airbnbIcalUrl,
         vrboIcalUrl: _vrboIcalUrl,
@@ -1477,7 +1570,9 @@ router.get(
         property: publicProperty,
         previewMode: property.status !== "ACTIVE",
         ...(hostStripeConnected !== undefined ? { hostStripeConnected } : {}),
-        photos,
+        photos: resolvedGallery.photos,
+        activePhotoSeason: resolvedGallery.activeSeason,
+        photoSeasons,
         journalHighlights,
         taxRules,
         calendar: {
@@ -1822,19 +1917,32 @@ router.get(
         return res.status(404).json({ error: "Property not found or unauthorized" });
       }
 
-      const photos = await db
-        .select({
-          id: propertyPhotos.id,
-          storageUrl: propertyPhotos.storageUrl,
-          caption: propertyPhotos.caption,
-          displayOrder: propertyPhotos.displayOrder,
-          isCover: propertyPhotos.isCover,
-        })
-        .from(propertyPhotos)
-        .where(eq(propertyPhotos.propertyId, property.id))
-        .orderBy(desc(propertyPhotos.isCover), asc(propertyPhotos.displayOrder));
+      const [photos, photoSeasons] = await Promise.all([
+        db
+          .select({
+            id: propertyPhotos.id,
+            storageUrl: propertyPhotos.storageUrl,
+            caption: propertyPhotos.caption,
+            displayOrder: propertyPhotos.displayOrder,
+            isCover: propertyPhotos.isCover,
+          })
+          .from(propertyPhotos)
+          .where(eq(propertyPhotos.propertyId, property.id))
+          .orderBy(desc(propertyPhotos.isCover), asc(propertyPhotos.displayOrder)),
+        (async () => {
+          try {
+            return await db
+              .select()
+              .from(propertyPhotoSeasons)
+              .where(eq(propertyPhotoSeasons.propertyId, property.id))
+              .orderBy(asc(propertyPhotoSeasons.displayOrder), asc(propertyPhotoSeasons.createdAt));
+          } catch {
+            return [];
+          }
+        })(),
+      ]);
 
-      return res.status(200).json({ property, photos });
+      return res.status(200).json({ property, photos, photoSeasons });
     } catch (err) {
       next(err);
     }

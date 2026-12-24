@@ -42,6 +42,8 @@ import ListingImporterCard, {
   type ImportedPropertyDraft,
 } from "~/components/properties/ListingImporterCard";
 import AiListingCopyCard from "~/components/properties/AiListingCopyCard";
+import SeasonalPhotosManager from "~/components/properties/SeasonalPhotosManager";
+import type { PropertyPhotoSeason } from "~/lib/seasonal-photos";
 import PricingStrategyFields from "~/components/properties/PricingStrategyFields";
 import ListPropertyTabs, {
   LIST_PROPERTY_TAB_ORDER,
@@ -168,6 +170,7 @@ interface EditablePropertyPayload {
     status: "DRAFT" | "ACTIVE" | "PAUSED" | "ARCHIVED";
   };
   photos: EditablePropertyPhoto[];
+  photoSeasons?: PropertyPhotoSeason[];
 }
 
 function centsToDollarInput(cents: number): string {
@@ -742,6 +745,7 @@ export default function EditPropertyPage() {
 
   // Supporting catalogs & photos
   const [photos, setPhotos] = createSignal<EditablePropertyPhoto[]>([]);
+  const [photoSeasons, setPhotoSeasons] = createSignal<PropertyPhotoSeason[]>([]);
   const [uploadingPhoto, setUploadingPhoto] = createSignal(false);
   const [busyPhotoId, setBusyPhotoId] = createSignal<string | null>(null);
   const [photoFeedback, setPhotoFeedback] = createSignal<{
@@ -893,6 +897,7 @@ export default function EditPropertyPage() {
           setAirbnbIcalUrl(p.airbnbIcalUrl ?? "");
           setVrboIcalUrl(p.vrboIcalUrl ?? "");
           setPhotos(data.photos ?? []);
+          setPhotoSeasons(data.photoSeasons ?? []);
           setSaveStatus("saved");
           setAddressUserEdited(false);
           setAddressLookupNote(null);
@@ -1151,6 +1156,43 @@ export default function EditPropertyPage() {
       setPhotoFeedback({ type: "error", text: "Network error deleting photo." });
     } finally {
       setBusyPhotoId(null);
+    }
+  };
+
+  const handleMoveDefaultPhoto = async (index: number, delta: -1 | 1) => {
+    if (!params.id) return;
+    const current = photos();
+    const target = index + delta;
+    if (target < 0 || target >= current.length) return;
+    const reordered = [...current];
+    const tmp = reordered[index]!;
+    reordered[index] = reordered[target]!;
+    reordered[target] = tmp;
+    const updatedLocal = reordered.map((p, idx) => ({ ...p, displayOrder: idx }));
+    setPhotos(updatedLocal);
+    setPhotoFeedback(null);
+    try {
+      const token = await getIdToken();
+      const res = await fetch(
+        `${getApiBaseUrl()}/api/uploads/property-photos/${params.id}/order`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ photoIds: updatedLocal.map((p) => p.id) }),
+        }
+      );
+      if (!res.ok) {
+        setPhotos(current);
+        setPhotoFeedback({ type: "error", text: "Unable to save default photo order." });
+        return;
+      }
+      setPhotoFeedback({ type: "success", text: "Default photo order updated." });
+    } catch {
+      setPhotos(current);
+      setPhotoFeedback({ type: "error", text: "Network error updating photo order." });
     }
   };
 
@@ -2640,7 +2682,7 @@ export default function EditPropertyPage() {
                 >
                   <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                     <For each={photos()}>
-                      {(photo) => (
+                      {(photo, idx) => (
                         <div class="card bg-base-100 border border-base-300 overflow-hidden">
                           <figure class="h-36 bg-base-200 relative">
                             <img
@@ -2653,21 +2695,44 @@ export default function EditPropertyPage() {
                                 <Star class="w-2.5 h-2.5 fill-current" /> Cover
                               </span>
                             </Show>
+                            <span class="badge badge-neutral badge-xs absolute top-2 right-2 shadow">
+                              #{idx() + 1}
+                            </span>
                           </figure>
                           <div class="p-2 flex items-center justify-between gap-1.5">
-                            <Show
-                              when={!photo.isCover}
-                              fallback={<span class="text-[11px] font-semibold opacity-70">Cover photo</span>}
-                            >
+                            <div class="flex items-center gap-0.5">
                               <button
                                 type="button"
-                                class="btn btn-ghost btn-xs gap-1"
-                                disabled={busyPhotoId() === photo.id}
-                                onClick={() => void handleSetCoverPhoto(photo.id)}
+                                class="btn btn-ghost btn-xs px-1"
+                                disabled={idx() === 0 || busyPhotoId() === photo.id}
+                                aria-label={`Move photo ${idx() + 1} earlier`}
+                                onClick={() => void handleMoveDefaultPhoto(idx(), -1)}
                               >
-                                <Star class="w-3 h-3" /> Set Cover
+                                <ChevronLeft class="w-3.5 h-3.5" />
                               </button>
-                            </Show>
+                              <button
+                                type="button"
+                                class="btn btn-ghost btn-xs px-1"
+                                disabled={idx() === photos().length - 1 || busyPhotoId() === photo.id}
+                                aria-label={`Move photo ${idx() + 1} later`}
+                                onClick={() => void handleMoveDefaultPhoto(idx(), 1)}
+                              >
+                                <ChevronRight class="w-3.5 h-3.5" />
+                              </button>
+                              <Show
+                                when={!photo.isCover}
+                                fallback={<span class="text-[11px] font-semibold opacity-70 pl-1">Cover</span>}
+                              >
+                                <button
+                                  type="button"
+                                  class="btn btn-ghost btn-xs gap-1"
+                                  disabled={busyPhotoId() === photo.id}
+                                  onClick={() => void handleSetCoverPhoto(photo.id)}
+                                >
+                                  <Star class="w-3 h-3" /> Set Cover
+                                </button>
+                              </Show>
+                            </div>
                             <button
                               type="button"
                               class="btn btn-ghost btn-xs text-error gap-1"
@@ -2683,6 +2748,18 @@ export default function EditPropertyPage() {
                   </div>
                 </Show>
               </section>
+
+              <Show when={params.id}>
+                {(propId) => (
+                  <SeasonalPhotosManager
+                    propertyId={propId()}
+                    photos={photos()}
+                    seasons={photoSeasons()}
+                    getIdToken={getIdToken}
+                    onSeasonsChange={setPhotoSeasons}
+                  />
+                )}
+              </Show>
               </div>
 
               <Show when={errorMsg()}>

@@ -775,6 +775,7 @@ export default function SearchPage() {
                         {(property) => (
                           <PropertyCard
                             property={property}
+                            checkIn={checkIn()}
                             onSelectExternal={(selected) => setPreviewProperty(selected)}
                           />
                         )}
@@ -808,6 +809,7 @@ export default function SearchPage() {
                           {(property) => (
                             <PropertyCard
                               property={property}
+                              checkIn={checkIn()}
                               onSelectExternal={(selected) => setPreviewProperty(selected)}
                             />
                           )}
@@ -825,6 +827,7 @@ export default function SearchPage() {
                             {(property) => (
                               <PropertyCard
                                 property={property}
+                                checkIn={checkIn()}
                                 onSelectExternal={(selected) => setPreviewProperty(selected)}
                               />
                             )}

@@ -34,6 +34,7 @@ export function getSourceLabel(source?: ListingSource): string {
 
 export default function PropertyCard(props: {
   property: PropertySummary;
+  checkIn?: string;
   onSelectExternal?: (property: PropertySummary) => void;
 }) {
   const source = () => props.property.source ?? "VMP";
@@ -138,11 +139,18 @@ export default function PropertyCard(props: {
         : "border-base-300"
     } shadow-sm hover:shadow-md transition overflow-hidden group text-left w-full cursor-pointer`;
 
+  const detailHref = () => {
+    const ci = props.checkIn?.trim();
+    return ci && /^\d{4}-\d{2}-\d{2}$/.test(ci)
+      ? `/properties/${props.property.id}?checkIn=${encodeURIComponent(ci)}`
+      : `/properties/${props.property.id}`;
+  };
+
   return (
     <Show
       when={isExternal()}
       fallback={
-        <a href={`/properties/${props.property.id}`} class={cardClass()}>
+        <a href={detailHref()} class={cardClass()}>
           {cardInner()}
         </a>
       }
