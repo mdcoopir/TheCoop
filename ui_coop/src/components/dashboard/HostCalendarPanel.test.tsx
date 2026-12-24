@@ -13,14 +13,14 @@ vi.mock("~/lib/auth-context", () => ({
 }));
 
 const today = new Date();
-const y = today.getFullYear();
-const m = String(today.getMonth() + 1).padStart(2, "0");
-const iso10 = `${y}-${m}-10`;
-const iso12 = `${y}-${m}-12`;
-const iso15 = `${y}-${m}-15`;
-const iso17 = `${y}-${m}-17`;
-const iso20 = `${y}-${m}-20`;
-const iso22 = `${y}-${m}-22`;
+const fixtureYear = today.getMonth() === 11 ? today.getFullYear() + 1 : today.getFullYear();
+const fixtureMonth = String(((today.getMonth() + 1) % 12) + 1).padStart(2, "0");
+const iso10 = `${fixtureYear}-${fixtureMonth}-10`;
+const iso12 = `${fixtureYear}-${fixtureMonth}-12`;
+const iso15 = `${fixtureYear}-${fixtureMonth}-15`;
+const iso17 = `${fixtureYear}-${fixtureMonth}-17`;
+const iso20 = `${fixtureYear}-${fixtureMonth}-20`;
+const iso22 = `${fixtureYear}-${fixtureMonth}-22`;
 
 const MOCK_CALENDAR_DATA: HostCalendarData = {
   property: {

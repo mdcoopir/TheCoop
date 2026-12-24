@@ -27,6 +27,11 @@ describe("AdminConsoleTabs", () => {
       );
     });
 
+    const tablist = screen.getByRole("tablist");
+    expect(tablist.className).toContain("grid-cols-2");
+    expect(tablist.className).toContain("sm:grid-cols-3");
+    expect(tablist.className).toContain("lg:grid-cols-4");
+
     expect(screen.getByRole("tab", { name: /Platform Pricing/i }).getAttribute("aria-selected")).toBe(
       "true"
     );

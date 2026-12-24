@@ -38,8 +38,11 @@ export default function HostDashboardTabs(props: HostDashboardTabsProps) {
   };
 
   return (
-    <nav aria-label="Host Dashboard Sections" class="border-b border-base-300 overflow-x-auto">
-      <div role="tablist" class="tabs tabs-border flex-nowrap min-w-max gap-1">
+    <nav aria-label="Host Dashboard Sections">
+      <div
+        role="tablist"
+        class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2"
+      >
         {tabs.map((tab) => {
           const isActive = () => props.active === tab.key;
           return (
@@ -48,21 +51,23 @@ export default function HostDashboardTabs(props: HostDashboardTabsProps) {
               role="tab"
               aria-selected={isActive() ? "true" : "false"}
               onClick={() => props.onSelect(tab.key)}
-              class={`tab gap-1.5 font-medium whitespace-nowrap cursor-pointer ${
+              class={`min-h-[3rem] rounded-box border px-3 py-2 text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                 isActive()
-                  ? "tab-active text-primary font-semibold"
-                  : "opacity-75 hover:opacity-100"
+                  ? "border-primary bg-primary/10 text-primary ring-1 ring-primary shadow-sm"
+                  : "border-base-300 bg-base-100 hover:border-primary/50 hover:bg-base-200/50"
               }`}
             >
-              {renderIcon(tab.icon)}
-              <span>{tab.label}</span>
+              <span class="flex items-center gap-2 min-w-0">
+                {renderIcon(tab.icon)}
+                <span class="text-xs font-semibold leading-tight">{tab.label}</span>
+              </span>
               <Show
                 when={
                   tab.key === "calendar" &&
                   (props.pendingChangeRequestsCount ?? 0) > 0
                 }
               >
-                <span class="badge badge-warning badge-xs font-bold">
+                <span class="badge badge-warning badge-xs font-bold shrink-0">
                   {props.pendingChangeRequestsCount}
                 </span>
               </Show>
