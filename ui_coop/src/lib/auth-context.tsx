@@ -3,7 +3,6 @@ import {
   createContext,
   createEffect,
   createSignal,
-  onCleanup,
   useContext,
   type Accessor,
 } from "solid-js";
@@ -268,11 +267,10 @@ export function AuthProvider(props: { children: JSX.Element }) {
     () => typeof window !== "undefined",
     (isBrowser) => {
       if (!isBrowser) return;
-      const restoreFetch = installImpersonationFetchInterceptor(
+      return installImpersonationFetchInterceptor(
         getApiBaseUrl,
         () => impersonatedUserId()
       );
-      onCleanup(restoreFetch);
     }
   );
 
@@ -282,95 +280,108 @@ export function AuthProvider(props: { children: JSX.Element }) {
     (isBrowser) => {
       if (!isBrowser) return;
 
+      let disposed = false;
+      let teardown: (() => void) | undefined;
+
       void getClientAuthReady().then((auth) => {
-      const refreshProfileOnReturn = () => {
-        if (document.visibilityState === "visible" && auth.currentUser) {
-          void fetchBackendProfile(auth.currentUser);
-        }
-      };
-      window.addEventListener("focus", refreshProfileOnReturn);
-      document.addEventListener("visibilitychange", refreshProfileOnReturn);
-      window.addEventListener("pointerdown", recordActivity);
-      window.addEventListener("keydown", recordActivity);
-      window.addEventListener("touchstart", recordActivity);
+        if (disposed) return;
 
-      const unsubscribe = onIdTokenChanged(auth, async (nextFbUser) => {
-        setFirebaseUser(nextFbUser);
-        if (nextFbUser) {
-          const now = Date.now();
-          const existing = getSessionState();
-          const existingUid = sessionStorage.getItem(SESSION_USER_KEY);
-
-          if (!existing || existingUid !== nextFbUser.uid) {
-            resetSessionForUser(nextFbUser.uid, now);
-          } else {
-            const absoluteRemaining =
-              existing.startedAt + ABSOLUTE_TIMEOUT_MS - now;
-            const idleRemaining =
-              existing.lastActivityAt + IDLE_TIMEOUT_MS - now;
-            if (absoluteRemaining <= 0) {
-              void endSession("absolute");
-              setLoading(false);
-              return;
-            }
-            if (idleRemaining <= 0) {
-              void endSession("idle");
-              setLoading(false);
-              return;
-            }
+        const refreshProfileOnReturn = () => {
+          if (document.visibilityState === "visible" && auth.currentUser) {
+            void fetchBackendProfile(auth.currentUser);
           }
-          await fetchBackendProfile(nextFbUser);
-        } else {
-          setUser(null);
-          setOnboardingRequired(false);
-          clearSessionState();
-        }
-        setLoading(false);
+        };
+        window.addEventListener("focus", refreshProfileOnReturn);
+        document.addEventListener("visibilitychange", refreshProfileOnReturn);
+        window.addEventListener("pointerdown", recordActivity);
+        window.addEventListener("keydown", recordActivity);
+        window.addEventListener("touchstart", recordActivity);
+
+        const unsubscribe = onIdTokenChanged(auth, async (nextFbUser) => {
+          if (disposed) return;
+          setFirebaseUser(nextFbUser);
+          if (nextFbUser) {
+            const now = Date.now();
+            const existing = getSessionState();
+            const existingUid = sessionStorage.getItem(SESSION_USER_KEY);
+
+            if (!existing || existingUid !== nextFbUser.uid) {
+              resetSessionForUser(nextFbUser.uid, now);
+            } else {
+              const absoluteRemaining =
+                existing.startedAt + ABSOLUTE_TIMEOUT_MS - now;
+              const idleRemaining =
+                existing.lastActivityAt + IDLE_TIMEOUT_MS - now;
+              if (absoluteRemaining <= 0) {
+                void endSession("absolute");
+                setLoading(false);
+                return;
+              }
+              if (idleRemaining <= 0) {
+                void endSession("idle");
+                setLoading(false);
+                return;
+              }
+            }
+            await fetchBackendProfile(nextFbUser);
+          } else {
+            setUser(null);
+            setOnboardingRequired(false);
+            clearSessionState();
+          }
+          setLoading(false);
+        });
+
+        timeoutInterval = window.setInterval(() => {
+          if (!firebaseUser()) return;
+          const state = getSessionState();
+          if (!state) return;
+
+          const now = Date.now();
+          const absoluteRemaining =
+            state.startedAt + ABSOLUTE_TIMEOUT_MS - now;
+          const idleRemaining =
+            state.lastActivityAt + IDLE_TIMEOUT_MS - now;
+
+          if (absoluteRemaining <= 0) {
+            void endSession("absolute");
+            return;
+          }
+          if (idleRemaining <= 0) {
+            void endSession("idle");
+            return;
+          }
+
+          const warningRemaining = Math.min(absoluteRemaining, idleRemaining);
+          if (warningRemaining <= SESSION_WARNING_MS) {
+            setSessionWarningType(
+              absoluteRemaining <= idleRemaining ? "absolute" : "idle"
+            );
+            setSessionWarningSeconds(
+              Math.max(1, Math.ceil(warningRemaining / 1000))
+            );
+          }
+        }, 1000);
+
+        teardown = () => {
+          unsubscribe();
+          if (timeoutInterval !== undefined) {
+            window.clearInterval(timeoutInterval);
+            timeoutInterval = undefined;
+          }
+          window.removeEventListener("focus", refreshProfileOnReturn);
+          document.removeEventListener("visibilitychange", refreshProfileOnReturn);
+          window.removeEventListener("pointerdown", recordActivity);
+          window.removeEventListener("keydown", recordActivity);
+          window.removeEventListener("touchstart", recordActivity);
+        };
       });
 
-      timeoutInterval = window.setInterval(() => {
-        if (!firebaseUser()) return;
-        const state = getSessionState();
-        if (!state) return;
-
-        const now = Date.now();
-        const absoluteRemaining =
-          state.startedAt + ABSOLUTE_TIMEOUT_MS - now;
-        const idleRemaining =
-          state.lastActivityAt + IDLE_TIMEOUT_MS - now;
-
-        if (absoluteRemaining <= 0) {
-          void endSession("absolute");
-          return;
-        }
-        if (idleRemaining <= 0) {
-          void endSession("idle");
-          return;
-        }
-
-        const warningRemaining = Math.min(absoluteRemaining, idleRemaining);
-        if (warningRemaining <= SESSION_WARNING_MS) {
-          setSessionWarningType(
-            absoluteRemaining <= idleRemaining ? "absolute" : "idle"
-          );
-          setSessionWarningSeconds(
-            Math.max(1, Math.ceil(warningRemaining / 1000))
-          );
-        }
-      }, 1000);
-
-      onCleanup(() => {
-        unsubscribe();
-        if (timeoutInterval !== undefined) {
-          window.clearInterval(timeoutInterval);
-        }
-        window.removeEventListener("focus", refreshProfileOnReturn);
-        document.removeEventListener("visibilitychange", refreshProfileOnReturn);
-        window.removeEventListener("pointerdown", recordActivity);
-        window.removeEventListener("keydown", recordActivity);
-        window.removeEventListener("touchstart", recordActivity);
-      });
-      });
+      return () => {
+        disposed = true;
+        teardown?.();
+        teardown = undefined;
+      };
     }
   );
 

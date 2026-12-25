@@ -7,6 +7,7 @@ import PropertyCard, { type PropertySummary } from "~/components/properties/Prop
 import ExternalPropertyPreviewModal from "~/components/properties/ExternalPropertyPreviewModal";
 import VacationExperienceCarousel from "~/components/experiences/VacationExperienceCarousel";
 import AdSlot from "~/components/ads/AdSlot";
+import DateRangePickerPopover from "~/components/forms/DateRangePickerPopover";
 import {
   loadVacationExperiencesCatalog,
   type PublicVacationExperience,
@@ -491,7 +492,7 @@ export default function SearchPage() {
       {/* Top Filter Bar */}
       <form
         onSubmit={applySearch}
-        class="card bg-base-100 border border-base-300 shadow-sm p-4 space-y-4"
+        class="card relative z-20 bg-base-100 border border-base-300 shadow-sm p-4 space-y-4"
       >
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
           <label class="form-control lg:col-span-2">
@@ -507,25 +508,16 @@ export default function SearchPage() {
             />
           </label>
 
-          <label class="form-control">
-            <span class="label-text text-xs font-semibold mb-1">Check-In</span>
-            <input
-              type="date"
-              class="input input-bordered input-sm w-full"
-              value={checkIn()}
-              onInput={(e) => setCheckIn(e.currentTarget.value)}
-            />
-          </label>
-
-          <label class="form-control">
-            <span class="label-text text-xs font-semibold mb-1">Check-Out</span>
-            <input
-              type="date"
-              class="input input-bordered input-sm w-full"
-              value={checkOut()}
-              onInput={(e) => setCheckOut(e.currentTarget.value)}
-            />
-          </label>
+          <DateRangePickerPopover
+            size="sm"
+            checkIn={checkIn()}
+            checkOut={checkOut()}
+            onChange={(nextIn, nextOut) => {
+              setCheckIn(nextIn);
+              setCheckOut(nextOut);
+            }}
+            class="sm:col-span-2"
+          />
 
           <label class="form-control">
             <span class="label-text text-xs font-semibold mb-1">Guests & Max $/Night</span>

@@ -50,6 +50,7 @@
     "solid-js": "^2.0.0"
   },
   "overrides": {
-    "@grpc/grpc-js": "1.14.7"
+    "@grpc/grpc-js": "1.14.7",
+    "parse5": "^8.1.1"
   }
 }

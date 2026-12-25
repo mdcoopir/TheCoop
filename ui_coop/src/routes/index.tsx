@@ -16,6 +16,7 @@ import {
 import VacationExperienceCarousel from "~/components/experiences/VacationExperienceCarousel";
 import AdSlot from "~/components/ads/AdSlot";
 import PropertyCard, { type PropertySummary } from "~/components/properties/PropertyCard";
+import DateRangePickerPopover from "~/components/forms/DateRangePickerPopover";
 import { useAuth } from "~/lib/auth-context";
 
 const fetchFeaturedListings = query(async (): Promise<PropertySummary[]> => {
@@ -67,11 +68,10 @@ export default function HomePage() {
       {/* =================================================================== */}
       {/* 1. HERO SECTION & DESTINATION SEARCH BAR                            */}
       {/* =================================================================== */}
-      <section class="relative isolate overflow-hidden border-b border-base-300 bg-[linear-gradient(135deg,oklch(96.5%_0.018_205),oklch(98%_0.012_95)_55%,oklch(95%_0.055_168))]">
-        <div
-          aria-hidden="true"
-          class="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-primary/10 blur-3xl"
-        />
+      <section class="relative isolate z-20 overflow-x-clip border-b border-base-300 bg-[linear-gradient(135deg,oklch(96.5%_0.018_205),oklch(98%_0.012_95)_55%,oklch(95%_0.055_168))]">
+        <div aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden">
+          <div class="absolute -right-24 -top-24 h-80 w-80 rounded-full bg-primary/10 blur-3xl" />
+        </div>
         <div class="relative mx-auto max-w-7xl px-4 py-10 sm:py-14">
           <div class="grid items-center gap-8 lg:grid-cols-2 lg:gap-12">
             <div class="max-w-2xl space-y-4">
@@ -170,7 +170,7 @@ export default function HomePage() {
           {/* Search Bar Card */}
           <form
             onSubmit={handleHeroSearch}
-            class="card relative z-10 mt-8 border border-base-300 bg-base-100 p-4 shadow-xl sm:p-5"
+            class="card relative z-30 mt-8 border border-base-300 bg-base-100 p-4 shadow-xl sm:p-5"
           >
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
               <label class="form-control lg:col-span-2">
@@ -186,29 +186,15 @@ export default function HomePage() {
                 />
               </label>
 
-              <label class="form-control">
-                <span class="label-text text-xs font-bold uppercase opacity-70 mb-1">
-                  Check-In
-                </span>
-                <input
-                  type="date"
-                  class="input input-bordered w-full"
-                  value={checkIn()}
-                  onInput={(e) => setCheckIn(e.currentTarget.value)}
-                />
-              </label>
-
-              <label class="form-control">
-                <span class="label-text text-xs font-bold uppercase opacity-70 mb-1">
-                  Check-Out
-                </span>
-                <input
-                  type="date"
-                  class="input input-bordered w-full"
-                  value={checkOut()}
-                  onInput={(e) => setCheckOut(e.currentTarget.value)}
-                />
-              </label>
+              <DateRangePickerPopover
+                checkIn={checkIn()}
+                checkOut={checkOut()}
+                onChange={(nextIn, nextOut) => {
+                  setCheckIn(nextIn);
+                  setCheckOut(nextOut);
+                }}
+                class="sm:col-span-2"
+              />
 
               <div class="flex gap-2">
                 <label class="form-control w-24 shrink-0">

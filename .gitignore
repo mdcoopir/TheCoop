@@ -151,6 +151,9 @@ vite.config.ts.timestamp-*
 # Turbo Repo (https://turborepo.dev/)
 .turbo
 
+# Local tooling binaries
+cloud-sql-proxy.exe
+
 # Nx (https://nx.dev/)
 .nx/cache
 .nx/workspace-data

@@ -12,3 +12,4 @@ ui_coop/.vinxi/
 .env
 **/.env
 **/.env.*
+cloud-sql-proxy.exe
