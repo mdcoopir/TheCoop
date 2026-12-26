@@ -1,5 +1,5 @@
 # Stage 1: Cached dependency layer (only rebuilds when package*.json changes)
-FROM node:22-slim AS deps
+FROM node:24-slim AS deps
 WORKDIR /app
 
 COPY package*.json ./
@@ -14,7 +14,7 @@ COPY tests ./tests
 RUN npm run typecheck && npm test && npm run build
 
 # Stage 3: Minimal Production Runtime
-FROM node:22-slim AS runner
+FROM node:24-slim AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
