@@ -94,4 +94,44 @@ describe("SeasonalPhotosManager", () => {
       photoOrder: ["photo-2", "photo-3", "photo-1"],
     });
   });
+
+  it("supports draft mode on List Your Property without network calls", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const onSeasonsChange = vi.fn();
+
+    render(() => (
+      <SeasonalPhotosManager
+        photos={PHOTOS}
+        seasons={[]}
+        onSeasonsChange={onSeasonsChange}
+      />
+    ));
+
+    fireEvent.click(screen.getByRole("button", { name: /Add Season/i }));
+    flush();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Summer$/i }));
+    flush();
+
+    const setHeroButtons = screen.getAllByRole("button", { name: /Set Hero/i });
+    fireEvent.click(setHeroButtons[1]!); // promote photo-3 to Hero
+    flush();
+
+    fireEvent.click(screen.getByRole("button", { name: /Save Season/i }));
+    flush();
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(onSeasonsChange).toHaveBeenCalledTimes(1);
+    expect(onSeasonsChange).toHaveBeenCalledWith([
+      expect.objectContaining({
+        name: "Summer",
+        startMonth: 6,
+        startDay: 1,
+        endMonth: 8,
+        endDay: 31,
+        heroPhotoId: "photo-3",
+        photoOrder: ["photo-3", "photo-1", "photo-2"],
+      }),
+    ]);
+  });
 });

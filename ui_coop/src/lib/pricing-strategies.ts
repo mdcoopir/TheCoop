@@ -465,6 +465,14 @@ export const DEFAULT_HOST_PRICING_STRATEGY: HostDefaultPricingStrategy = {
 
 export const PRICING_STRATEGY_OPTIONS: PricingStrategyOption[] = [
   {
+    id: "AI_DYNAMIC",
+    label: "AI Smart Pricing Agent",
+    tagline: "AI market-driven rate ± your offset",
+    description:
+      "Specialized AI agent prices your rental from comps, amenities & demand—plus or minus your specified $ or % amount.",
+    requiresHostPlus: true,
+  },
+  {
     id: "FIXED_BASE",
     label: "Steady Flat Rate",
     tagline: "Simple & predictable year-round",
@@ -498,14 +506,6 @@ export const PRICING_STRATEGY_OPTIONS: PricingStrategyOption[] = [
     tagline: "Weekends + Seasons + Stay Discounts",
     description:
       "Combine weekend premiums, seasonal/holiday overrides (Fixed or AI ± offset), and stay discounts.",
-  },
-  {
-    id: "AI_DYNAMIC",
-    label: "AI Smart Pricing Agent",
-    tagline: "AI market-driven rate ± your offset",
-    description:
-      "Specialized AI agent prices your rental from comps, amenities & demand—plus or minus your specified $ or % amount.",
-    requiresHostPlus: true,
   },
 ];
 

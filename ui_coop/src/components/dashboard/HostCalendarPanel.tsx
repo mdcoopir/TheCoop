@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import {
+  Ban,
   CalendarDays,
   CalendarOff,
   Check,
@@ -29,6 +30,12 @@ import {
   computeDynamicPreviewNight,
   type AiPricingProfile,
 } from "~/lib/pricing-strategies";
+import {
+  buildUpcomingUsHolidayPresets,
+  formatRestrictionBadgeLabel,
+  getDayRestrictionStatus,
+  type PropertyDateRestriction,
+} from "~/lib/date-restrictions";
 
 export interface HostCalendarPropertySummary {
   id: string;
@@ -96,6 +103,7 @@ export interface HostCalendarData {
   blocks: HostCalendarBlock[];
   bookings: HostCalendarBooking[];
   rateOverrides: HostCalendarRateOverride[];
+  dateRestrictions?: PropertyDateRestriction[];
 }
 
 export interface DraftCalendarBlock {
@@ -131,6 +139,16 @@ export interface HostCalendarDraftConfig {
     repeatAnnually?: boolean;
   }) => void;
   onRemoveRateOverride: (id: string) => void;
+  dateRestrictions?: PropertyDateRestriction[];
+  onAddDateRestriction?: (rule: {
+    startDate: string;
+    endDate?: string;
+    noCheckIn: boolean;
+    noCheckOut: boolean;
+    repeatAnnually: boolean;
+    label: string | null;
+  }) => void;
+  onRemoveDateRestriction?: (id: string) => void;
 }
 
 export interface HostCalendarPanelProps {
@@ -240,7 +258,7 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
     propertyId: string;
     blockId: string;
   } | null>(null);
-  const [actionMode, setActionMode] = createSignal<"block" | "rate">("block");
+  const [actionMode, setActionMode] = createSignal<"block" | "rate" | "restrict">("block");
 
   // Manual Block form state
   const [blockReason, setBlockReason] = createSignal<"OWNER_BLOCK" | "MAINTENANCE">("OWNER_BLOCK");
@@ -254,6 +272,15 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
   const [overrideMinNights, setOverrideMinNights] = createSignal("");
   const [savingOverride, setSavingOverride] = createSignal(false);
   const [deletingOverrideId, setDeletingOverrideId] = createSignal<string | null>(null);
+
+  // No Check-In / No Check-Out Date Restriction form state
+  const [restrictNoCheckIn, setRestrictNoCheckIn] = createSignal(true);
+  const [restrictNoCheckOut, setRestrictNoCheckOut] = createSignal(true);
+  const [restrictRepeatAnnually, setRestrictRepeatAnnually] = createSignal(false);
+  const [restrictLabel, setRestrictLabel] = createSignal("");
+  const [savingRestriction, setSavingRestriction] = createSignal(false);
+  const [deletingRestrictionId, setDeletingRestrictionId] = createSignal<string | null>(null);
+  const holidayPresets = createMemo(() => buildUpcomingUsHolidayPresets(todayIso));
 
   // Sync & copy state
   const [syncingExternal, setSyncingExternal] = createSignal(false);
@@ -318,6 +345,7 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
             pricingMode: ov.pricingMode,
             repeatAnnually: ov.repeatAnnually,
           })),
+          dateRestrictions: dc.dateRestrictions ?? [],
         },
       ];
     }
@@ -834,6 +862,149 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
     }
   };
 
+  const allDateRestrictions = createMemo(() => {
+    const out: Array<
+      PropertyDateRestriction & {
+        propertyId: string;
+        propertyTitle: string;
+        propertyColorIndex: number;
+      }
+    > = [];
+    const idxMap = propertyIndexMap();
+    for (const cal of effectiveCalendars()) {
+      const colorIdx = idxMap.get(cal.property.id) ?? 0;
+      for (const r of cal.dateRestrictions ?? []) {
+        out.push({
+          ...r,
+          propertyId: cal.property.id,
+          propertyTitle: cal.property.title,
+          propertyColorIndex: colorIdx,
+        });
+      }
+    }
+    return out.sort((a, b) => a.restrictedDate.localeCompare(b.restrictedDate));
+  });
+
+  const singlePropertyDateRestrictions = createMemo<PropertyDateRestriction[]>(() => {
+    const single = singleCalendarData();
+    return single?.dateRestrictions ?? [];
+  });
+
+  const handleCreateDateRestriction = async () => {
+    if (!selStart()) {
+      setFeedback({ type: "error", text: "Select at least a date (or choose a holiday preset) first." });
+      return;
+    }
+    if (!restrictNoCheckIn() && !restrictNoCheckOut()) {
+      setFeedback({
+        type: "error",
+        text: "Select at least one restriction: No Check-In or No Check-Out.",
+      });
+      return;
+    }
+    const endDateValue = selEnd().trim() && selEnd() > selStart() ? selEnd() : undefined;
+
+    if (props.draftConfig) {
+      props.draftConfig.onAddDateRestriction?.({
+        startDate: selStart(),
+        ...(endDateValue ? { endDate: endDateValue } : {}),
+        noCheckIn: restrictNoCheckIn(),
+        noCheckOut: restrictNoCheckOut(),
+        repeatAnnually: restrictRepeatAnnually(),
+        label: restrictLabel().trim() || null,
+      });
+      setRestrictLabel("");
+      setSelStart("");
+      setSelEnd("");
+      actionFb.markDone("restrict");
+      setFeedback({
+        type: "success",
+        text: "Saved check-in/check-out date restriction on your draft calendar.",
+      });
+      return;
+    }
+
+    const propId = activeManagePropertyId();
+    if (!propId) {
+      setFeedback({ type: "error", text: "Select a property first." });
+      return;
+    }
+
+    setSavingRestriction(true);
+    setFeedback(null);
+    try {
+      const token = await getIdToken();
+      const res = await fetch(
+        `${getApiBaseUrl()}/api/properties/${propId}/calendar/restrictions`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            startDate: selStart(),
+            ...(endDateValue ? { endDate: endDateValue } : {}),
+            noCheckIn: restrictNoCheckIn(),
+            noCheckOut: restrictNoCheckOut(),
+            repeatAnnually: restrictRepeatAnnually(),
+            label: restrictLabel().trim() || null,
+          }),
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setFeedback({
+          type: "error",
+          text: data.error || "Could not save check-in/check-out restriction.",
+        });
+        return;
+      }
+      setRestrictLabel("");
+      setSelStart("");
+      setSelEnd("");
+      actionFb.markDone("restrict");
+      setFeedback({ type: "success", text: "Check-in/check-out date rule saved." });
+      await fetchPropertyCalendar(propId, true);
+    } catch {
+      setFeedback({ type: "error", text: "Network error saving date restriction." });
+    } finally {
+      setSavingRestriction(false);
+    }
+  };
+
+  const handleDeleteDateRestriction = async (propertyId: string, restrictionId: string) => {
+    if (props.draftConfig) {
+      props.draftConfig.onRemoveDateRestriction?.(restrictionId);
+      setFeedback({ type: "success", text: "Date restriction removed." });
+      return;
+    }
+
+    if (!propertyId) return;
+    setDeletingRestrictionId(restrictionId);
+    setFeedback(null);
+    try {
+      const token = await getIdToken();
+      const res = await fetch(
+        `${getApiBaseUrl()}/api/properties/${propertyId}/calendar/restrictions/${restrictionId}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      if (!res.ok) {
+        setFeedback({ type: "error", text: "Could not remove date restriction." });
+        return;
+      }
+      setFeedback({ type: "success", text: "Date restriction removed." });
+      await fetchPropertyCalendar(propertyId, true);
+    } catch {
+      setFeedback({ type: "error", text: "Network error removing date restriction." });
+    } finally {
+      setDeletingRestrictionId(null);
+    }
+  };
+
   const handleCreateRateOverride = async () => {
     const rateNum = Number(overrideRateDollars());
     if (!selStart() || !selEnd() || selEnd() <= selStart()) {
@@ -1329,6 +1500,16 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
                                   {(c) => {
                                     const singleBlk = () => findSinglePropertyBlockForDate(c().iso);
                                     const priceInfo = () => computeNightDollars(c().iso, c().dow);
+                                    const restrictionStatus = () =>
+                                      isMultiProperty()
+                                        ? { noCheckIn: false, noCheckOut: false, labels: [] }
+                                        : getDayRestrictionStatus(
+                                            c().iso,
+                                            singlePropertyDateRestrictions()
+                                          );
+                                    const hasRestriction = () =>
+                                      restrictionStatus().noCheckIn ||
+                                      restrictionStatus().noCheckOut;
                                     const inSelection = () => isDateInSelection(c().iso);
                                     const isToday = () => c().iso === todayIso;
                                     const isPast = () => c().iso < todayIso;
@@ -1336,6 +1517,9 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
                                     const cellStyle = () => {
                                       if (inSelection()) {
                                         return "bg-primary/15 border-primary ring-2 ring-primary/40";
+                                      }
+                                      if (hasRestriction()) {
+                                        return "bg-warning/10 border-warning/60 hover:border-primary";
                                       }
                                       if (!isMultiProperty() && priceInfo().hasOverride) {
                                         return "bg-accent/10 border-accent/50 hover:border-primary";
@@ -1383,11 +1567,25 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
                                           </Show>
                                         </div>
 
-                                        <Show when={!isMultiProperty() && priceInfo().dollars > 0}>
-                                          <div class="text-[10px] font-semibold opacity-75 truncate">
-                                            ${priceInfo().dollars}
-                                          </div>
-                                        </Show>
+                                        <div class="flex items-center justify-between gap-1 w-full">
+                                          <Show when={!isMultiProperty() && priceInfo().dollars > 0}>
+                                            <div class="text-[10px] font-semibold opacity-75 truncate">
+                                              ${priceInfo().dollars}
+                                            </div>
+                                          </Show>
+                                          <Show when={hasRestriction()}>
+                                            <span
+                                              class="badge badge-warning badge-xs text-[9px] px-1 leading-none shrink-0"
+                                              title={`${
+                                                restrictionStatus().labels.length > 0
+                                                  ? `${restrictionStatus().labels.join(", ")} — `
+                                                  : ""
+                                              }${formatRestrictionBadgeLabel(restrictionStatus())}`}
+                                            >
+                                              {formatRestrictionBadgeLabel(restrictionStatus())}
+                                            </span>
+                                          </Show>
+                                        </div>
                                       </button>
                                     );
                                   }}
@@ -1583,7 +1781,7 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
 
             {/* Interactive Date Action Card (Block Dates / Set Custom Rate) */}
             <div class="card bg-base-100 border border-base-300 shadow-sm p-4 space-y-3">
-              <div class="flex items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <h3 class="font-bold text-sm">Manage Dates</h3>
                 <div class="join">
                   <button
@@ -1603,6 +1801,15 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
                     onClick={() => setActionMode("rate")}
                   >
                     <DollarSign class="w-3 h-3" /> Custom Rate
+                  </button>
+                  <button
+                    type="button"
+                    class={`btn btn-xs join-item ${
+                      actionMode() === "restrict" ? "btn-primary" : "btn-outline"
+                    }`}
+                    onClick={() => setActionMode("restrict")}
+                  >
+                    <Ban class="w-3 h-3" /> No In/Out
                   </button>
                 </div>
               </div>
@@ -1625,7 +1832,9 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
 
               <div class="grid grid-cols-2 gap-2">
                 <label class="form-control">
-                  <span class="label-text text-[11px] font-semibold mb-1">Start Date</span>
+                  <span class="label-text text-[11px] font-semibold mb-1">
+                    {actionMode() === "restrict" ? "Date (or Range Start)" : "Start Date"}
+                  </span>
                   <input
                     type="date"
                     class="input input-bordered input-xs w-full"
@@ -1634,7 +1843,9 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
                   />
                 </label>
                 <label class="form-control">
-                  <span class="label-text text-[11px] font-semibold mb-1">Checkout Date</span>
+                  <span class="label-text text-[11px] font-semibold mb-1">
+                    {actionMode() === "restrict" ? "Through Date (opt)" : "Checkout Date"}
+                  </span>
                   <input
                     type="date"
                     class="input input-bordered input-xs w-full"
@@ -1644,9 +1855,99 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
                 </label>
               </div>
 
-              <Show
-                when={actionMode() === "block"}
-                fallback={
+              <Show when={actionMode() === "restrict"}>
+                <div class="space-y-2.5">
+                  <p class="text-[11px] opacity-75">
+                    Prevent check-in and/or check-out on holidays or specific dates while still
+                    allowing guests to stay <em>through</em> those dates.
+                  </p>
+                  <div class="space-y-1">
+                    <span class="text-[11px] font-semibold opacity-75 block">Holiday Quick Fill:</span>
+                    <div class="flex flex-wrap gap-1">
+                      <For each={holidayPresets()}>
+                        {(preset) => (
+                          <button
+                            type="button"
+                            class="btn btn-ghost btn-xs text-[10px] border border-base-300 h-6 min-h-0 px-1.5"
+                            onClick={() => {
+                              setSelStart(preset.date);
+                              setSelEnd("");
+                              setRestrictLabel(preset.label);
+                              setRestrictRepeatAnnually(preset.repeatAnnually);
+                            }}
+                          >
+                            {preset.label}
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-3 pt-0.5">
+                    <label class="flex items-center gap-1.5 cursor-pointer text-xs">
+                      <input
+                        type="checkbox"
+                        class="checkbox checkbox-xs checkbox-warning"
+                        checked={restrictNoCheckIn()}
+                        onChange={(e) => setRestrictNoCheckIn(e.currentTarget.checked)}
+                      />
+                      <span>No Check-In</span>
+                    </label>
+                    <label class="flex items-center gap-1.5 cursor-pointer text-xs">
+                      <input
+                        type="checkbox"
+                        class="checkbox checkbox-xs checkbox-warning"
+                        checked={restrictNoCheckOut()}
+                        onChange={(e) => setRestrictNoCheckOut(e.currentTarget.checked)}
+                      />
+                      <span>No Check-Out</span>
+                    </label>
+                    <label class="flex items-center gap-1.5 cursor-pointer text-xs">
+                      <input
+                        type="checkbox"
+                        class="checkbox checkbox-xs checkbox-primary"
+                        checked={restrictRepeatAnnually()}
+                        onChange={(e) => setRestrictRepeatAnnually(e.currentTarget.checked)}
+                      />
+                      <span>Repeat every year</span>
+                    </label>
+                  </div>
+                  <label class="form-control">
+                    <span class="label-text text-[11px] font-semibold mb-1">
+                      Holiday / Reason Label (optional)
+                    </span>
+                    <input
+                      type="text"
+                      maxlength={100}
+                      placeholder="e.g. Christmas Day or Cleaner Holiday"
+                      class="input input-bordered input-xs w-full"
+                      value={restrictLabel()}
+                      onInput={(e) => setRestrictLabel(e.currentTarget.value)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    class={`btn btn-xs w-full gap-1.5 ${actionFb.isDone("restrict") ? "btn-success" : "btn-primary"}`}
+                    disabled={
+                      savingRestriction() ||
+                      (!actionFb.isDone("restrict") &&
+                        (!selStart() ||
+                          (!restrictNoCheckIn() && !restrictNoCheckOut()) ||
+                          (!isDraftMode() && !activeManagePropertyId())))
+                    }
+                    onClick={() => void handleCreateDateRestriction()}
+                  >
+                    <ActionLabel
+                      pending={savingRestriction()}
+                      done={actionFb.isDone("restrict")}
+                      idle="Save Check-In / Check-Out Rule"
+                      pendingText="Saving Rule..."
+                      doneText="Rule Saved!"
+                    />
+                  </button>
+                </div>
+              </Show>
+
+              <Show when={actionMode() === "rate"}>
                   <div class="space-y-2.5">
                     <div class="grid grid-cols-2 gap-2">
                       <label class="form-control">
@@ -1710,8 +2011,9 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
                       />
                     </button>
                   </div>
-                }
-              >
+              </Show>
+
+              <Show when={actionMode() === "block"}>
                 <div class="space-y-2.5">
                   <label class="form-control">
                     <span class="label-text text-[11px] font-semibold mb-1">Reason</span>
@@ -1851,6 +2153,71 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
                           aria-label={`Remove custom rate ${ov.label || ov.start}`}
                           disabled={deletingOverrideId() === ov.id}
                           onClick={() => void handleDeleteRateOverride(ov.propertyId, ov.id)}
+                        >
+                          <Trash2 class="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </div>
+            {/* Restricted Check-In / Check-Out Dates List */}
+            <div class="card bg-base-100 border border-base-300 shadow-sm p-4 space-y-2">
+              <h3 class="font-bold text-xs uppercase tracking-wide opacity-75">
+                No Check-In / Check-Out Dates ({allDateRestrictions().length})
+              </h3>
+              <Show
+                when={allDateRestrictions().length > 0}
+                fallback={
+                  <p class="text-xs opacity-65">
+                    No holiday or date check-in/check-out restrictions set.
+                  </p>
+                }
+              >
+                <div class="space-y-1.5 max-h-44 overflow-y-auto">
+                  <For each={allDateRestrictions()}>
+                    {(rule) => (
+                      <div class="flex items-center justify-between gap-2 rounded-lg border border-base-200 px-2.5 py-1.5 text-xs">
+                        <div class="min-w-0 space-y-0.5">
+                          <div class="font-semibold truncate flex items-center gap-1.5">
+                            <Show when={isMultiProperty()}>
+                              <span
+                                class={`w-2 h-2 rounded-full shrink-0 ${
+                                  getPropertyPalette(rule.propertyColorIndex).dot
+                                }`}
+                              />
+                            </Show>
+                            <span class="truncate">
+                              {formatUsDate(rule.restrictedDate)}
+                              {rule.label ? ` · ${rule.label}` : ""}
+                            </span>
+                          </div>
+                          <div class="flex flex-wrap items-center gap-1 text-[10px]">
+                            <Show when={rule.noCheckIn}>
+                              <span class="badge badge-warning badge-outline badge-xs">
+                                No Check-In
+                              </span>
+                            </Show>
+                            <Show when={rule.noCheckOut}>
+                              <span class="badge badge-warning badge-outline badge-xs">
+                                No Check-Out
+                              </span>
+                            </Show>
+                            <Show when={rule.repeatAnnually}>
+                              <span class="badge badge-ghost badge-xs">Yearly</span>
+                            </Show>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-xs text-error shrink-0"
+                          title="Remove date restriction"
+                          aria-label={`Remove restriction on ${formatUsDate(rule.restrictedDate)}`}
+                          disabled={deletingRestrictionId() === rule.id}
+                          onClick={() =>
+                            void handleDeleteDateRestriction(rule.propertyId, rule.id)
+                          }
                         >
                           <Trash2 class="w-3.5 h-3.5" />
                         </button>
