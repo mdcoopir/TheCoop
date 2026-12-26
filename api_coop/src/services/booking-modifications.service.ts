@@ -9,12 +9,14 @@ import {
   platformPricing,
   properties,
   propertyCalendarBlocks,
+  propertyDateRestrictions,
   propertyRateOverrides,
   propertyTaxRules,
   users,
   type CancellationPolicyTerms,
   type CancellationPolicyTier,
 } from "../db/schema.js";
+import { validateCheckInCheckOutDateRestrictions } from "./date-restrictions.service.js";
 import { calculateCancellationRefundCents } from "./cancellation-policies.service.js";
 import { verifyExternalAvailabilityBeforeBooking } from "./external-calendar.service.js";
 import { calculateBookingTaxLineItems } from "./host-financials.service.js";
@@ -422,6 +424,58 @@ export async function calculateReservationChangeQuote(input: {
       requiresHostApproval: false,
       kind: classification.kind,
       nights,
+      previousTotalCents: booking.totalAmountCents,
+      proposedTotalCents: booking.totalAmountCents,
+      priceDifferenceCents: 0,
+      proposedNightlyRateSnapshotCents: booking.nightlyRateSnapshotCents,
+      proposedServiceFeeCents: booking.serviceFeeCents,
+      proposedTaxTotalCents: booking.taxTotalCents,
+      proposedTaxLineItemsSnapshot: booking.taxLineItemsSnapshot ?? [],
+    };
+  }
+
+  // Enforce host-defined No Check-In / No Check-Out date restrictions (e.g. holidays)
+  let dateRestrictions: Array<{
+    id: string;
+    restrictedDate: string;
+    noCheckIn: boolean;
+    noCheckOut: boolean;
+    repeatAnnually: boolean;
+    label: string | null;
+  }> = [];
+  try {
+    const rawRules = await db
+      .select({
+        id: propertyDateRestrictions.id,
+        restrictedDate: propertyDateRestrictions.restrictedDate,
+        noCheckIn: propertyDateRestrictions.noCheckIn,
+        noCheckOut: propertyDateRestrictions.noCheckOut,
+        repeatAnnually: propertyDateRestrictions.repeatAnnually,
+        label: propertyDateRestrictions.label,
+      })
+      .from(propertyDateRestrictions)
+      .where(eq(propertyDateRestrictions.propertyId, property.id));
+    if (Array.isArray(rawRules)) {
+      dateRestrictions = rawRules.filter(
+        (r) => r && typeof r.restrictedDate === "string" && typeof r.noCheckIn === "boolean"
+      );
+    }
+  } catch {
+    // Gracefully skip if migration not yet applied
+  }
+  const restrictionCheck = validateCheckInCheckOutDateRestrictions(
+    input.checkIn,
+    input.checkOut,
+    dateRestrictions
+  );
+  if (!restrictionCheck.valid) {
+    return {
+      available: false,
+      unavailableReason:
+        restrictionCheck.error ?? "Check-in or check-out is not allowed on the selected date.",
+      requiresHostApproval: true,
+      kind: "DATE_CHANGE",
+      nights: 0,
       previousTotalCents: booking.totalAmountCents,
       proposedTotalCents: booking.totalAmountCents,
       priceDifferenceCents: 0,

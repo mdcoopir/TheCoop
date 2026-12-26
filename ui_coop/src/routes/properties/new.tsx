@@ -1,5 +1,5 @@
 import { getApiBaseUrl } from "~/lib/api-config";
-import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { useNavigate, useSearchParams } from "@solidjs/router";
 import { Title } from "@solidjs/meta";
 import {
@@ -12,7 +12,8 @@ import {
   ChevronLeft,
   ChevronRight,
   CheckCircle2,
-  X,
+  Star,
+  Trash2,
   Compass,
   RefreshCw,
 } from "@lucide/solid";
@@ -38,6 +39,9 @@ import ListingImporterCard, {
   type ImportedPropertyDraft,
 } from "~/components/properties/ListingImporterCard";
 import AiListingCopyCard from "~/components/properties/AiListingCopyCard";
+import SeasonalPhotosManager from "~/components/properties/SeasonalPhotosManager";
+import type { GalleryPhotoLike, PropertyPhotoSeason } from "~/lib/seasonal-photos";
+import type { PropertyDateRestriction } from "~/lib/date-restrictions";
 import PricingStrategyFields from "~/components/properties/PricingStrategyFields";
 import PricingGuideWizard, {
   clearPricingGuideCheckpoint,
@@ -312,6 +316,9 @@ export default function NewPropertyPage() {
   });
   const [draftOverrides, setDraftOverrides] = createSignal<DraftRateOverride[]>([]);
   const [draftCalendarBlocks, setDraftCalendarBlocks] = createSignal<DraftCalendarBlock[]>([]);
+  const [draftDateRestrictions, setDraftDateRestrictions] = createSignal<PropertyDateRestriction[]>(
+    []
+  );
   const [hostDefaultPricing, setHostDefaultPricing] = createSignal<HostDefaultPricingStrategy>(
     DEFAULT_HOST_PRICING_STRATEGY
   );
@@ -691,9 +698,75 @@ export default function NewPropertyPage() {
   const [selectedExperiences, setSelectedExperiences] = createSignal<string[]>([]);
   const [airbnbIcalUrl, setAirbnbIcalUrl] = createSignal("");
   const [vrboIcalUrl, setVrboIcalUrl] = createSignal("");
-  const [queuedFiles, setQueuedFiles] = createSignal<File[]>([]);
-  const [importedPhotoUrls, setImportedPhotoUrls] = createSignal<string[]>([]);
-  const [importedPhotoPreviews, setImportedPhotoPreviews] = createSignal<Record<string, string>>({});
+
+  type DraftPhotoItem =
+    | {
+        id: string;
+        kind: "remote";
+        sourceUrl: string;
+        previewUrl: string;
+        label: string;
+      }
+    | {
+        id: string;
+        kind: "file";
+        file: File;
+        previewUrl: string;
+        label: string;
+      };
+
+  let nextDraftPhotoSeq = 1;
+  const makeDraftPhotoId = () => `draft-photo-${nextDraftPhotoSeq++}`;
+
+  const [draftPhotos, setDraftPhotos] = createSignal<DraftPhotoItem[]>([]);
+  const [draftPhotoSeasons, setDraftPhotoSeasons] = createSignal<PropertyPhotoSeason[]>([]);
+
+  const draftGalleryPhotos = createMemo<GalleryPhotoLike[]>(() =>
+    draftPhotos().map((item, idx) => ({
+      id: item.id,
+      storageUrl: item.previewUrl,
+      caption: item.label,
+      displayOrder: idx,
+      isCover: idx === 0,
+    }))
+  );
+
+  const hasRemoteDraftPhotos = createMemo(() =>
+    draftPhotos().some((item) => item.kind === "remote")
+  );
+
+  onCleanup(() => {
+    for (const item of draftPhotos()) {
+      if (item.kind === "file" && item.previewUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    }
+  });
+
+  const addRemoteDraftPhotos = (
+    items: Array<{ url: string; previewUrl?: string; label?: string }>
+  ) => {
+    if (items.length === 0) return;
+    setDraftPhotos((prev) => {
+      const existingRemote = new Set(
+        prev.filter((p): p is Extract<DraftPhotoItem, { kind: "remote" }> => p.kind === "remote").map((p) => p.sourceUrl)
+      );
+      const next = [...prev];
+      for (const item of items) {
+        if (next.length >= 20) break;
+        if (!item.url || existingRemote.has(item.url)) continue;
+        existingRemote.add(item.url);
+        next.push({
+          id: makeDraftPhotoId(),
+          kind: "remote",
+          sourceUrl: item.url,
+          previewUrl: item.previewUrl || item.url,
+          label: item.label || "Imported photo",
+        });
+      }
+      return next;
+    });
+  };
 
   const handleApplyImportedListing = (draft: ImportedPropertyDraft) => {
     if (draft.title) setTitle(draft.title);
@@ -751,14 +824,50 @@ export default function NewPropertyPage() {
       setSelectedAmenities((prev) => Array.from(new Set([...prev, ...draft.amenities])));
     }
     if (draft.photoUrls.length > 0) {
-      setImportedPhotoUrls((prev) =>
-        Array.from(new Set([...prev, ...draft.photoUrls])).slice(0, 10)
+      addRemoteDraftPhotos(
+        draft.photoUrls.slice(0, 10).map((url, idx) => ({
+          url,
+          previewUrl: url,
+          label: `Imported photo ${idx + 1}`,
+        }))
       );
     }
   };
 
-  const removeImportedPhotoUrl = (index: number) => {
-    setImportedPhotoUrls((prev) => prev.filter((_, i) => i !== index));
+  const handleSetDraftHeroPhoto = (photoId: string) => {
+    setDraftPhotos((prev) => {
+      const target = prev.find((p) => p.id === photoId);
+      if (!target) return prev;
+      return [target, ...prev.filter((p) => p.id !== photoId)];
+    });
+  };
+
+  const handleMoveDraftPhoto = (index: number, delta: -1 | 1) => {
+    setDraftPhotos((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const tmp = next[index]!;
+      next[index] = next[target]!;
+      next[target] = tmp;
+      return next;
+    });
+  };
+
+  const handleRemoveDraftPhoto = (photoId: string) => {
+    const removed = draftPhotos().find((p) => p.id === photoId);
+    if (removed && removed.kind === "file" && removed.previewUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(removed.previewUrl);
+    }
+    setDraftPhotos((prev) => prev.filter((p) => p.id !== photoId));
+    setDraftPhotoSeasons((prev) =>
+      prev.map((season) => {
+        const nextOrder = season.photoOrder.filter((id) => id !== photoId);
+        const nextHero =
+          season.heroPhotoId === photoId ? nextOrder[0] ?? null : season.heroPhotoId;
+        return { ...season, heroPhotoId: nextHero, photoOrder: nextOrder };
+      })
+    );
   };
 
   const importRemotePhoto = async (
@@ -766,7 +875,7 @@ export default function NewPropertyPage() {
     propertyId: string,
     sourceUrl: string,
     displayOrder: number
-  ): Promise<boolean> => {
+  ): Promise<string | null> => {
     try {
       const res = await fetch(`${getApiBaseUrl()}/api/uploads/import-photo-url`, {
         method: "POST",
@@ -781,9 +890,11 @@ export default function NewPropertyPage() {
           isCover: displayOrder === 0,
         }),
       });
-      return res.ok;
+      if (!res.ok) return null;
+      const data = (await res.json().catch(() => ({}))) as { photo?: { id?: string } };
+      return data.photo?.id ?? null;
     } catch {
-      return false;
+      return null;
     }
   };
 
@@ -859,11 +970,18 @@ export default function NewPropertyPage() {
     const valid = Array.from(fileList).filter((f) =>
       ["image/jpeg", "image/png", "image/webp", "image/avif"].includes(f.type)
     );
-    setQueuedFiles((prev) => [...prev, ...valid].slice(0, 10));
-  };
-
-  const removeQueuedFile = (index: number) => {
-    setQueuedFiles((prev) => prev.filter((_, i) => i !== index));
+    if (valid.length === 0) return;
+    setDraftPhotos((prev) => {
+      const remainingSlots = Math.max(0, 20 - prev.length);
+      const additions: DraftPhotoItem[] = valid.slice(0, remainingSlots).map((file) => ({
+        id: makeDraftPhotoId(),
+        kind: "file",
+        file,
+        previewUrl: URL.createObjectURL(file),
+        label: file.name,
+      }));
+      return [...prev, ...additions];
+    });
   };
 
   const uploadSinglePhoto = async (
@@ -871,7 +989,7 @@ export default function NewPropertyPage() {
     propertyId: string,
     file: File,
     displayOrder: number
-  ): Promise<boolean> => {
+  ): Promise<string | null> => {
     try {
       const signRes = await fetch(`${getApiBaseUrl()}/api/uploads/signed-url`, {
         method: "POST",
@@ -886,7 +1004,7 @@ export default function NewPropertyPage() {
         }),
       });
 
-      if (!signRes.ok) return false;
+      if (!signRes.ok) return null;
       const signData = (await signRes.json()) as { uploadUrl: string; publicUrl: string };
 
       const putRes = await fetch(signData.uploadUrl, {
@@ -894,7 +1012,7 @@ export default function NewPropertyPage() {
         headers: { "Content-Type": file.type },
         body: file,
       });
-      if (!putRes.ok) return false;
+      if (!putRes.ok) return null;
 
       const attachRes = await fetch(`${getApiBaseUrl()}/api/uploads/property-photos`, {
         method: "POST",
@@ -909,9 +1027,11 @@ export default function NewPropertyPage() {
           isCover: displayOrder === 0,
         }),
       });
-      return attachRes.ok;
+      if (!attachRes.ok) return null;
+      const data = (await attachRes.json().catch(() => ({}))) as { photo?: { id?: string } };
+      return data.photo?.id ?? null;
     } catch {
-      return false;
+      return null;
     }
   };
 
@@ -1142,29 +1262,87 @@ export default function NewPropertyPage() {
         }
       }
 
-      const remotePhotos = importedPhotoUrls();
-      const files = queuedFiles();
-      const totalPhotos = remotePhotos.length + files.length;
-      let failedPhotos = 0;
-      let displayOrder = 0;
-
-      for (let i = 0; i < remotePhotos.length; i++) {
-        const photoUrl = remotePhotos[i];
-        if (!photoUrl) continue;
-        setStatusStep(`Importing photo ${displayOrder + 1} of ${totalPhotos}...`);
-        const ok = await importRemotePhoto(token, propertyId, photoUrl, displayOrder);
-        if (ok) displayOrder += 1;
-        else failedPhotos += 1;
+      const restrictionsToSave = draftDateRestrictions();
+      if (restrictionsToSave.length > 0) {
+        setStatusStep(
+          `Saving ${restrictionsToSave.length} check-in/check-out date rule${
+            restrictionsToSave.length === 1 ? "" : "s"
+          }...`
+        );
+        for (const rule of restrictionsToSave) {
+          await fetch(`${getApiBaseUrl()}/api/properties/${propertyId}/calendar/restrictions`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              startDate: rule.restrictedDate,
+              noCheckIn: rule.noCheckIn,
+              noCheckOut: rule.noCheckOut,
+              repeatAnnually: rule.repeatAnnually,
+              label: rule.label ?? null,
+            }),
+          }).catch(() => {});
+        }
       }
 
-      if (files.length > 0) {
-        for (let i = 0; i < files.length; i++) {
-          const file = files[i];
-          if (!file) continue;
-          setStatusStep(`Uploading photo ${displayOrder + 1} of ${totalPhotos}...`);
-          const ok = await uploadSinglePhoto(token, propertyId, file, displayOrder);
-          if (ok) displayOrder += 1;
-          else failedPhotos += 1;
+      const orderedPhotos = draftPhotos();
+      const totalPhotos = orderedPhotos.length;
+      let failedPhotos = 0;
+      let displayOrder = 0;
+      const draftIdToRealId = new Map<string, string>();
+
+      for (const item of orderedPhotos) {
+        setStatusStep(
+          `${item.kind === "remote" ? "Importing" : "Uploading"} photo ${displayOrder + 1} of ${totalPhotos}...`
+        );
+        const realPhotoId =
+          item.kind === "remote"
+            ? await importRemotePhoto(token, propertyId, item.sourceUrl, displayOrder)
+            : await uploadSinglePhoto(token, propertyId, item.file, displayOrder);
+        if (realPhotoId) {
+          draftIdToRealId.set(item.id, realPhotoId);
+          displayOrder += 1;
+        } else {
+          failedPhotos += 1;
+        }
+      }
+
+      const seasonsToSave = draftPhotoSeasons();
+      if (seasonsToSave.length > 0 && draftIdToRealId.size > 0) {
+        setStatusStep(
+          `Saving ${seasonsToSave.length} seasonal photo gallery${seasonsToSave.length === 1 ? "" : "s"}...`
+        );
+        for (let idx = 0; idx < seasonsToSave.length; idx++) {
+          const season = seasonsToSave[idx]!;
+          const mappedOrder = season.photoOrder
+            .map((draftId) => draftIdToRealId.get(draftId))
+            .filter((id): id is string => Boolean(id));
+          const mappedHero =
+            (season.heroPhotoId ? draftIdToRealId.get(season.heroPhotoId) : null) ??
+            mappedOrder[0] ??
+            null;
+          await fetch(
+            `${getApiBaseUrl()}/api/uploads/property-photos/${propertyId}/seasons`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                name: season.name,
+                startMonth: season.startMonth,
+                startDay: season.startDay,
+                endMonth: season.endMonth,
+                endDay: season.endDay,
+                heroPhotoId: mappedHero,
+                photoOrder: mappedOrder,
+                displayOrder: idx,
+              }),
+            }
+          ).catch(() => {});
         }
       }
 
@@ -1297,7 +1475,7 @@ export default function NewPropertyPage() {
             <ListPropertyTabs
               active={activeTab()}
               onSelect={handleSelectTab}
-              photoCount={importedPhotoUrls().length + queuedFiles().length}
+              photoCount={draftPhotos().length}
               calendarBlockCount={draftCalendarBlocks().length}
               tabStatus={tabStatus()}
             />
@@ -1477,7 +1655,7 @@ export default function NewPropertyPage() {
               currentTitle={title()}
               hasHostEnteredCapacity={spaceTouchedByHost()}
               hasHostEnteredAmenities={amenitiesTouchedByHost()}
-              existingPhotoCount={queuedFiles().length + importedPhotoUrls().length}
+              existingPhotoCount={draftPhotos().length}
               onOpenPhotosTab={() => setActiveTab("photos")}
               onSelectHeadline={setTitle}
               onSelectDescription={setDescription}
@@ -1511,16 +1689,12 @@ export default function NewPropertyPage() {
                 }
               }}
               onImportPhotos={(photos) => {
-                if (photos.length === 0) return;
-                setImportedPhotoPreviews((prev) => {
-                  const next = { ...prev };
-                  for (const photo of photos) {
-                    if (photo.previewUrl) next[photo.url] = photo.previewUrl;
-                  }
-                  return next;
-                });
-                setImportedPhotoUrls((prev) =>
-                  Array.from(new Set([...prev, ...photos.map((p) => p.url)])).slice(0, 10)
+                addRemoteDraftPhotos(
+                  photos.slice(0, 10).map((p) => ({
+                    url: p.url,
+                    previewUrl: p.previewUrl || p.url,
+                    label: p.caption || p.sourceLabel || "Imported photo",
+                  }))
                 );
               }}
             />
@@ -2311,6 +2485,40 @@ export default function NewPropertyPage() {
                   onRemoveRateOverride: (id) => {
                     setDraftOverrides((prev) => prev.filter((item) => item.id !== id));
                   },
+                  dateRestrictions: draftDateRestrictions(),
+                  onAddDateRestriction: (rule) => {
+                    const start = new Date(`${rule.startDate}T00:00:00Z`);
+                    const end = new Date(`${rule.endDate ?? rule.startDate}T00:00:00Z`);
+                    const dates: string[] = [];
+                    const cursor = new Date(start);
+                    while (cursor <= end && dates.length < 31) {
+                      dates.push(cursor.toISOString().slice(0, 10));
+                      cursor.setUTCDate(cursor.getUTCDate() + 1);
+                    }
+                    setDraftDateRestrictions((prev) => {
+                      const next = [...prev];
+                      for (const iso of dates) {
+                        const existingIdx = next.findIndex((r) => r.restrictedDate === iso);
+                        const item: PropertyDateRestriction = {
+                          id:
+                            existingIdx >= 0
+                              ? next[existingIdx]!.id
+                              : `draft-rest-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                          restrictedDate: iso,
+                          noCheckIn: rule.noCheckIn,
+                          noCheckOut: rule.noCheckOut,
+                          repeatAnnually: rule.repeatAnnually,
+                          label: rule.label,
+                        };
+                        if (existingIdx >= 0) next[existingIdx] = item;
+                        else next.push(item);
+                      }
+                      return next.sort((a, b) => a.restrictedDate.localeCompare(b.restrictedDate));
+                    });
+                  },
+                  onRemoveDateRestriction: (id) => {
+                    setDraftDateRestrictions((prev) => prev.filter((item) => item.id !== id));
+                  },
                 }}
               />
             </div>
@@ -2432,27 +2640,26 @@ export default function NewPropertyPage() {
             </section>
             </div>
 
-            {/* TAB 5: PROPERTY PHOTOS */}
+            {/* TAB 6: PROPERTY PHOTOS */}
             <div
               data-property-tab="photos"
               class={activeTab() === "photos" ? "space-y-6" : "hidden"}
             >
-            {/* 5. INITIAL PHOTOS (DIRECT GCS UPLOAD) */}
-            <section class="card bg-base-100 border border-base-300 shadow-sm p-5 space-y-3">
-              <div class="flex items-center justify-between">
+            {/* 6. INITIAL PHOTOS (DIRECT GCS UPLOAD + HERO & ORDER) */}
+            <section class="card bg-base-100 border border-base-300 shadow-sm p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 class="font-bold text-base flex items-center gap-2">
-                    <ImagePlus class="w-4 h-4 text-primary" /> 6. Property Photos
+                    <ImagePlus class="w-4 h-4 text-primary" /> 6. Property Photos ({draftPhotos().length})
                   </h2>
-                    <p class="text-xs opacity-70">
-                      The first photo selected will be set as your cover photo. After creating your
-                      listing, you can also define custom seasons (like Winter or Summer) on the Edit
-                      Listing page to set a seasonal hero photo and custom photo order.
-                    </p>
+                  <p class="text-xs opacity-70">
+                    Select photos, choose your default Hero / Cover photo (#1), and set the photo
+                    order. Photos are uploaded when you save your draft.
+                  </p>
                 </div>
 
-                <label class="btn btn-outline btn-sm cursor-pointer">
-                  Select Images
+                <label class="btn btn-primary btn-xs gap-1.5 cursor-pointer">
+                  <ImagePlus class="w-3.5 h-3.5" /> Select Images
                   <input
                     type="file"
                     multiple
@@ -2466,71 +2673,105 @@ export default function NewPropertyPage() {
                 </label>
               </div>
 
-              <Show when={importedPhotoUrls().length > 0}>
-                <div class="space-y-2 pt-2">
-                  <div class="space-y-0.5">
-                    <span class="text-xs font-semibold opacity-75 block">
-                      Imported Photos ({importedPhotoUrls().length}) &mdash; will be copied to your
-                      listing when you save:
-                    </span>
-                    <span class="text-[11px] opacity-65 block">
-                      Review these photos and remove any image you do not own or have permission to
-                      use before publishing.
-                    </span>
+              <Show when={hasRemoteDraftPhotos()}>
+                <p class="text-[11px] opacity-70">
+                  Imported photos will be copied to your listing when you save. Review them and
+                  remove any image you do not own or have permission to use before publishing.
+                </p>
+              </Show>
+
+              <Show
+                when={draftPhotos().length > 0}
+                fallback={
+                  <div class="rounded-box bg-base-200/70 border border-base-300 p-6 text-center text-xs opacity-75">
+                    No photos added yet. Click <strong>Select Images</strong> above (or import photos
+                    on Tab #1) to choose your Hero photo, set gallery order, and configure seasonal
+                    galleries.
                   </div>
-                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <For each={importedPhotoUrls()}>
-                      {(photoUrl, idx) => (
-                        <div class="relative rounded-box overflow-hidden border border-base-300 bg-base-200 h-28">
+                }
+              >
+                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                  <For each={draftPhotos()}>
+                    {(photo, idx) => (
+                      <div
+                        class={`card bg-base-100 border overflow-hidden ${
+                          idx() === 0 ? "border-primary ring-2 ring-primary/35" : "border-base-300"
+                        }`}
+                      >
+                        <figure class="h-36 bg-base-200 relative">
                           <img
-                            src={importedPhotoPreviews()[photoUrl] ?? photoUrl}
-                            alt={`Imported listing photo ${idx() + 1}`}
+                            src={photo.previewUrl}
+                            alt={photo.label}
                             class="w-full h-full object-cover"
                             referrerpolicy="no-referrer"
                             loading="lazy"
                           />
                           <Show when={idx() === 0}>
-                            <span class="badge badge-primary badge-xs absolute top-1.5 left-1.5">
-                              ★ Cover
+                            <span class="badge badge-primary badge-xs gap-1 absolute top-2 left-2 shadow">
+                              <Star class="w-2.5 h-2.5 fill-current" /> Hero / Cover
                             </span>
                           </Show>
+                          <span class="badge badge-neutral badge-xs absolute top-2 right-2 shadow">
+                            #{idx() + 1}
+                          </span>
+                        </figure>
+                        <div class="p-2 flex items-center justify-between gap-1.5">
+                          <div class="flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              class="btn btn-ghost btn-xs px-1"
+                              disabled={idx() === 0}
+                              aria-label={`Move photo ${idx() + 1} earlier`}
+                              onClick={() => handleMoveDraftPhoto(idx(), -1)}
+                            >
+                              <ChevronLeft class="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              class="btn btn-ghost btn-xs px-1"
+                              disabled={idx() === draftPhotos().length - 1}
+                              aria-label={`Move photo ${idx() + 1} later`}
+                              onClick={() => handleMoveDraftPhoto(idx(), 1)}
+                            >
+                              <ChevronRight class="w-3.5 h-3.5" />
+                            </button>
+                            <Show
+                              when={idx() > 0}
+                              fallback={
+                                <span class="text-[11px] font-semibold text-primary pl-1">Hero</span>
+                              }
+                            >
+                              <button
+                                type="button"
+                                class="btn btn-ghost btn-xs gap-1"
+                                onClick={() => handleSetDraftHeroPhoto(photo.id)}
+                              >
+                                <Star class="w-3 h-3" /> Set Hero
+                              </button>
+                            </Show>
+                          </div>
                           <button
                             type="button"
-                            class="btn btn-circle btn-xs btn-neutral absolute top-1.5 right-1.5"
-                            onClick={() => removeImportedPhotoUrl(idx())}
-                            aria-label="Remove imported photo"
+                            class="btn btn-ghost btn-xs text-error gap-1"
+                            onClick={() => handleRemoveDraftPhoto(photo.id)}
+                            aria-label="Remove photo"
                           >
-                            <X class="w-3 h-3" />
+                            <Trash2 class="w-3 h-3" /> Delete
                           </button>
                         </div>
-                      )}
-                    </For>
-                  </div>
-                </div>
-              </Show>
-
-              <Show when={queuedFiles().length > 0}>
-                <div class="flex flex-wrap gap-2 pt-2">
-                  <For each={queuedFiles()}>
-                    {(file, idx) => (
-                      <div class="badge badge-neutral gap-1.5 py-3">
-                        <span class="text-xs max-w-[180px] truncate">
-                          {importedPhotoUrls().length === 0 && idx() === 0 ? "★ " : ""}
-                          {file.name}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => removeQueuedFile(idx())}
-                          aria-label="Remove photo"
-                        >
-                          <X class="w-3 h-3" />
-                        </button>
                       </div>
                     )}
                   </For>
                 </div>
               </Show>
             </section>
+
+            {/* SEASONAL HERO PHOTO & CUSTOM GALLERY ORDER (SAVED ON LISTING CREATION) */}
+            <SeasonalPhotosManager
+              photos={draftGalleryPhotos()}
+              seasons={draftPhotoSeasons()}
+              onSeasonsChange={setDraftPhotoSeasons}
+            />
             </div>
 
             {/* SUBMIT & TAB NAVIGATION BAR */}

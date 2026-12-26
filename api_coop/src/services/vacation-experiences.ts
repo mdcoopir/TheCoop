@@ -98,7 +98,7 @@ export interface RecommendedUserExperiences {
 }
 
 /**
- * United States National Catalog of Vacation Experiences (28 distinct experiences).
+ * United States National Catalog of Vacation Experiences (29 distinct experiences).
  */
 export const US_VACATION_EXPERIENCES: readonly VacationExperienceDefinition[] = [
   {
@@ -197,6 +197,20 @@ export const US_VACATION_EXPERIENCES: readonly VacationExperienceDefinition[] = 
     amenityHints: ["kitchen", "free_parking", "pet_friendly"],
     ageWeights: { young_adult: 7, prime_adult: 9, midlife: 9, senior: 8 },
     homeRegionWeights: { NORTHEAST: 8, MIDWEST: 10, SOUTH: 9, SOUTHWEST: 7, MOUNTAIN_WEST: 8, WEST_COAST: 7, NON_CONTIGUOUS: 5 },
+  },
+  {
+    slug: "watersports-boating",
+    name: "Watersports & Boating",
+    tagline: "Easy access to marinas, boat rentals, jet skiing, wakeboarding, kayaking, and paddleboarding.",
+    category: "Coastal & Water",
+    imageUrl:
+      "https://images.unsplash.com/photo-1540946485063-a40da27545f8?auto=format&fit=crop&w=1600&q=85",
+    primaryStates: ["FL", "MO", "CA", "TX", "MI", "WI", "MN", "AZ", "NV", "SC", "NC", "TN", "GA", "AL", "HI", "ID", "AR", "NY", "WA"],
+    cityKeywords: ["branson", "ozarks", "lake havasu", "tahoe", "destin", "key west", "san diego", "myrtle beach", "gulf shores", "clearwater", "sarasota", "coeur d alene", "lake travis", "lake george", "lake norman", "traverse city", "outer banks", "hilton head", "page"],
+    propertyTypeHints: ["condo", "entire_home", "cabin", "villa"],
+    amenityHints: ["free_parking", "pool", "ac"],
+    ageWeights: { young_adult: 10, prime_adult: 9, midlife: 8, senior: 5 },
+    homeRegionWeights: { NORTHEAST: 7, MIDWEST: 9, SOUTH: 9, SOUTHWEST: 8, MOUNTAIN_WEST: 8, WEST_COAST: 9, NON_CONTIGUOUS: 8 },
   },
   {
     slug: "great-lakes",

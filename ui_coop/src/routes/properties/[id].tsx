@@ -43,6 +43,7 @@ import {
 } from "~/lib/cancellation-policies";
 import { richTextToPlainText, sanitizeRichText } from "~/lib/rich-text";
 import { getBedTypeLabel, type BedConfigurationItem } from "~/lib/bed-configurations";
+import type { PropertyDateRestriction } from "~/lib/date-restrictions";
 
 interface PropertyPhoto {
   id: string;
@@ -107,6 +108,7 @@ interface PropertyDetailResponse {
   calendar: {
     blockedRanges: CalendarBlockRange[];
     rateOverrides: RateOverrideRange[];
+    dateRestrictions?: PropertyDateRestriction[];
     syncStale?: boolean;
   };
   taxRules?: PropertyTaxRule[];
@@ -949,6 +951,7 @@ export default function PropertyDetailPage() {
                         maxGuests={prop().maxGuests}
                         blockedRanges={refreshedBlocks() ?? detail().calendar.blockedRanges}
                         rateOverrides={detail().calendar.rateOverrides}
+                        dateRestrictions={detail().calendar.dateRestrictions ?? []}
                         taxRules={detail().taxRules ?? []}
                         previewMode={isPreviewMode()}
                         onBookingCreated={handleBookingCreated}

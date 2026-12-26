@@ -9,6 +9,7 @@ import {
   propertyPhotos,
   propertyPhotoSeasons,
   propertyCalendarBlocks,
+  propertyDateRestrictions,
   propertyJournalHighlights,
   propertyRateOverrides,
   propertyTaxRules,
@@ -61,6 +62,7 @@ import {
   resolveSeasonalCoverPhotoUrl,
   resolveSeasonalPhotos,
 } from "../services/seasonal-photos.service.js";
+import { expandInclusiveDateRange } from "../services/date-restrictions.service.js";
 import {
   runAiPricingAgentEstimate,
   runAiSeasonPricingAgent,
@@ -1474,7 +1476,7 @@ router.get(
         externalCalendarSyncedAt: property.externalCalendarSyncedAt,
       });
 
-      const [photos, photoSeasons, blocks, rateOverrides, journalHighlights, taxRules] = await Promise.all([
+      const [photos, photoSeasons, blocks, dateRestrictions, rateOverrides, journalHighlights, taxRules] = await Promise.all([
         db
           .select()
           .from(propertyPhotos)
@@ -1505,6 +1507,24 @@ router.get(
               sql`upper(${propertyCalendarBlocks.blockedDates}) >= CURRENT_DATE`
             )
           ),
+        (async () => {
+          try {
+            return await db
+              .select({
+                id: propertyDateRestrictions.id,
+                restrictedDate: propertyDateRestrictions.restrictedDate,
+                noCheckIn: propertyDateRestrictions.noCheckIn,
+                noCheckOut: propertyDateRestrictions.noCheckOut,
+                repeatAnnually: propertyDateRestrictions.repeatAnnually,
+                label: propertyDateRestrictions.label,
+              })
+              .from(propertyDateRestrictions)
+              .where(eq(propertyDateRestrictions.propertyId, id))
+              .orderBy(asc(propertyDateRestrictions.restrictedDate));
+          } catch {
+            return [];
+          }
+        })(),
         db
           .select()
           .from(propertyRateOverrides)
@@ -1578,6 +1598,7 @@ router.get(
         calendar: {
           blockedRanges: blocks,
           rateOverrides,
+          dateRestrictions,
           syncStale: calendarSyncStale,
         },
       });
@@ -2749,7 +2770,7 @@ router.get(
         return res.status(404).json({ error: "Property not found or unauthorized" });
       }
 
-      const [blocks, propertyBookings, rateOverrides] = await Promise.all([
+      const [blocks, propertyBookings, rateOverrides, dateRestrictions] = await Promise.all([
         db
           .select({
             id: propertyCalendarBlocks.id,
@@ -2796,6 +2817,24 @@ router.get(
           .from(propertyRateOverrides)
           .where(eq(propertyRateOverrides.propertyId, prop.id))
           .orderBy(asc(propertyRateOverrides.dateRange)),
+        (async () => {
+          try {
+            return await db
+              .select({
+                id: propertyDateRestrictions.id,
+                restrictedDate: propertyDateRestrictions.restrictedDate,
+                noCheckIn: propertyDateRestrictions.noCheckIn,
+                noCheckOut: propertyDateRestrictions.noCheckOut,
+                repeatAnnually: propertyDateRestrictions.repeatAnnually,
+                label: propertyDateRestrictions.label,
+              })
+              .from(propertyDateRestrictions)
+              .where(eq(propertyDateRestrictions.propertyId, prop.id))
+              .orderBy(asc(propertyDateRestrictions.restrictedDate));
+          } catch {
+            return [];
+          }
+        })(),
       ]);
 
       return res.status(200).json({
@@ -2813,6 +2852,7 @@ router.get(
             "Guest",
         })),
         rateOverrides,
+        dateRestrictions,
       });
     } catch (err) {
       next(err);
@@ -2902,6 +2942,139 @@ router.delete(
         return res.status(404).json({
           error: "Manual calendar block not found (active guest bookings cannot be deleted here)",
         });
+      }
+
+      return res.status(200).json({ deletedId: deleted.id });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const createDateRestrictionSchema = z
+  .object({
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD"),
+    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD").optional(),
+    noCheckIn: z.boolean().default(true),
+    noCheckOut: z.boolean().default(true),
+    repeatAnnually: z.boolean().default(false),
+    label: z.string().trim().max(100).nullable().optional(),
+  })
+  .refine((d) => d.noCheckIn || d.noCheckOut, {
+    message: "Select at least one restriction: No Check-In or No Check-Out",
+    path: ["noCheckIn"],
+  })
+  .refine((d) => !d.endDate || d.endDate >= d.startDate, {
+    message: "End date must be on or after start date",
+    path: ["endDate"],
+  });
+
+router.post(
+  "/:id/calendar/restrictions",
+  requireAuth,
+  validate({ params: propertyIdParamSchema, body: createDateRestrictionSchema }),
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const user = req.currentUser;
+      if (!user) return res.status(401).json({ error: "User profile not found" });
+
+      const { id } = req.params as z.infer<typeof propertyIdParamSchema>;
+      const body = req.body as z.infer<typeof createDateRestrictionSchema>;
+
+      const [owned] = await db
+        .select({ id: properties.id, hostId: properties.hostId })
+        .from(properties)
+        .where(eq(properties.id, id))
+        .limit(1);
+
+      if (!owned || (owned.hostId !== user.id && user.role !== "ADMIN")) {
+        return res.status(404).json({ error: "Property not found or unauthorized" });
+      }
+
+      const targetDates = expandInclusiveDateRange(body.startDate, body.endDate);
+      if (targetDates.length === 0) {
+        return res.status(400).json({ error: "Invalid date selection" });
+      }
+
+      const saved = await db.transaction(async (tx) => {
+        const rows = [];
+        for (const restrictedDate of targetDates) {
+          const [row] = await tx
+            .insert(propertyDateRestrictions)
+            .values({
+              propertyId: owned.id,
+              restrictedDate,
+              noCheckIn: body.noCheckIn,
+              noCheckOut: body.noCheckOut,
+              repeatAnnually: body.repeatAnnually,
+              label: body.label?.trim() || null,
+            })
+            .onConflictDoUpdate({
+              target: [
+                propertyDateRestrictions.propertyId,
+                propertyDateRestrictions.restrictedDate,
+              ],
+              set: {
+                noCheckIn: body.noCheckIn,
+                noCheckOut: body.noCheckOut,
+                repeatAnnually: body.repeatAnnually,
+                label: body.label?.trim() || null,
+              },
+            })
+            .returning({
+              id: propertyDateRestrictions.id,
+              restrictedDate: propertyDateRestrictions.restrictedDate,
+              noCheckIn: propertyDateRestrictions.noCheckIn,
+              noCheckOut: propertyDateRestrictions.noCheckOut,
+              repeatAnnually: propertyDateRestrictions.repeatAnnually,
+              label: propertyDateRestrictions.label,
+            });
+          if (row) rows.push(row);
+        }
+        return rows;
+      });
+
+      return res.status(201).json({ restrictions: saved });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.delete(
+  "/:id/calendar/restrictions/:restrictionId",
+  requireAuth,
+  validate({
+    params: z.object({ id: z.string().uuid(), restrictionId: z.string().uuid() }),
+  }),
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const user = req.currentUser;
+      if (!user) return res.status(401).json({ error: "User profile not found" });
+
+      const { id, restrictionId } = req.params as { id: string; restrictionId: string };
+      const [owned] = await db
+        .select({ id: properties.id, hostId: properties.hostId })
+        .from(properties)
+        .where(eq(properties.id, id))
+        .limit(1);
+
+      if (!owned || (owned.hostId !== user.id && user.role !== "ADMIN")) {
+        return res.status(404).json({ error: "Property not found or unauthorized" });
+      }
+
+      const [deleted] = await db
+        .delete(propertyDateRestrictions)
+        .where(
+          and(
+            eq(propertyDateRestrictions.id, restrictionId),
+            eq(propertyDateRestrictions.propertyId, owned.id)
+          )
+        )
+        .returning({ id: propertyDateRestrictions.id });
+
+      if (!deleted) {
+        return res.status(404).json({ error: "Date restriction not found" });
       }
 
       return res.status(200).json({ deletedId: deleted.id });

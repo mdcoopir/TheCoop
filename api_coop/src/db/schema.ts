@@ -263,6 +263,19 @@ export const propertyCalendarBlocks = pgTable("property_calendar_blocks", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+export const propertyDateRestrictions = pgTable("property_date_restrictions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  propertyId: uuid("property_id")
+    .notNull()
+    .references(() => properties.id, { onDelete: "cascade" }),
+  restrictedDate: date("restricted_date").notNull(),
+  noCheckIn: boolean("no_check_in").default(true).notNull(),
+  noCheckOut: boolean("no_check_out").default(true).notNull(),
+  repeatAnnually: boolean("repeat_annually").default(false).notNull(),
+  label: varchar("label", { length: 100 }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const bookingChangeRequests = pgTable("booking_change_requests", {
   id: uuid("id").defaultRandom().primaryKey(),
   bookingId: uuid("booking_id")

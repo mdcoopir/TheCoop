@@ -188,6 +188,48 @@ describe("HostCalendarPanel", () => {
     );
   });
 
+  it("lets hosts add No Check-In / No Check-Out holiday rules in draft mode", () => {
+    const onAddDateRestriction = vi.fn();
+    const onRemoveDateRestriction = vi.fn();
+
+    render(() => (
+      <HostCalendarPanel
+        properties={[]}
+        embedded={true}
+        draftConfig={{
+          property: MOCK_CALENDAR_DATA.property,
+          blocks: [],
+          rateOverrides: [],
+          onAddBlock: vi.fn(),
+          onRemoveBlock: vi.fn(),
+          onAddRateOverride: vi.fn(),
+          onRemoveRateOverride: vi.fn(),
+          dateRestrictions: [],
+          onAddDateRestriction,
+          onRemoveDateRestriction,
+        }}
+      />
+    ));
+
+    fireEvent.click(screen.getByRole("button", { name: /No In\/Out/i }));
+    flush();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Christmas Day$/i }));
+    flush();
+
+    fireEvent.click(screen.getByRole("button", { name: /Save Check-In \/ Check-Out Rule/i }));
+    flush();
+
+    expect(onAddDateRestriction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        noCheckIn: true,
+        noCheckOut: true,
+        repeatAnnually: true,
+        label: "Christmas Day",
+      })
+    );
+  });
+
   it("lets the host select multiple properties and Select All, showing continuous half-day reservation bars with guest names", async () => {
     const SECOND_PROPERTY_DATA: HostCalendarData = {
       property: {

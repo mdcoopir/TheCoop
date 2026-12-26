@@ -22,10 +22,10 @@ import {
 } from "~/lib/seasonal-photos";
 
 interface SeasonalPhotosManagerProps {
-  propertyId: string;
+  propertyId?: string;
   photos: GalleryPhotoLike[];
   seasons: PropertyPhotoSeason[];
-  getIdToken: () => Promise<string>;
+  getIdToken?: () => Promise<string>;
   onSeasonsChange: (next: PropertyPhotoSeason[]) => void;
 }
 
@@ -136,6 +136,38 @@ export default function SeasonalPhotosManager(props: SeasonalPhotosManagerProps)
     const order = buildOrderWithAllPhotos(draftPhotoOrder());
     const heroPhotoId = order[0] ?? null;
 
+    // Draft mode (List Your Property before listing is created): persist locally in form state
+    if (!props.propertyId || !props.getIdToken) {
+      const existingId = editingSeasonId();
+      const localSeason: PropertyPhotoSeason = {
+        id:
+          existingId ??
+          `draft-season-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: trimmedName,
+        startMonth: startMonth(),
+        startDay: startDay(),
+        endMonth: endMonth(),
+        endDay: endDay(),
+        heroPhotoId,
+        photoOrder: order,
+        displayOrder: existingId
+          ? props.seasons.find((s) => s.id === existingId)?.displayOrder ?? props.seasons.length
+          : props.seasons.length,
+      };
+      const nextList = existingId
+        ? props.seasons.map((s) => (s.id === existingId ? localSeason : s))
+        : [...props.seasons, localSeason];
+      props.onSeasonsChange(nextList);
+      actionFb.markDone("saveSeason");
+      setEditorOpen(false);
+      setEditingSeasonId(null);
+      setFeedback({
+        type: "success",
+        text: `Saved "${localSeason.name}" (${formatSeasonWindow(localSeason)}) — will be applied when you create your listing.`,
+      });
+      return;
+    }
+
     setSaving(true);
     setFeedback(null);
     try {
@@ -191,6 +223,16 @@ export default function SeasonalPhotosManager(props: SeasonalPhotosManagerProps)
   };
 
   const handleDeleteSeason = async (season: PropertyPhotoSeason) => {
+    if (!props.propertyId || !props.getIdToken) {
+      props.onSeasonsChange(props.seasons.filter((s) => s.id !== season.id));
+      if (editingSeasonId() === season.id) {
+        setEditorOpen(false);
+        setEditingSeasonId(null);
+      }
+      setFeedback({ type: "success", text: `Deleted "${season.name}" photo season.` });
+      return;
+    }
+
     setDeletingId(season.id);
     setFeedback(null);
     try {
@@ -410,6 +452,7 @@ export default function SeasonalPhotosManager(props: SeasonalPhotosManagerProps)
                           src={photo.storageUrl}
                           alt={photo.caption ?? `Season photo ${idx() + 1}`}
                           class="w-full h-full object-cover"
+                          referrerpolicy="no-referrer"
                         />
                         <span
                           class={`badge badge-xs absolute top-1.5 left-1.5 gap-0.5 shadow ${
@@ -558,6 +601,7 @@ export default function SeasonalPhotosManager(props: SeasonalPhotosManagerProps)
                               src={photo.storageUrl}
                               alt={photo.caption ?? `${season.name} photo ${idx() + 1}`}
                               class="w-full h-full object-cover"
+                              referrerpolicy="no-referrer"
                             />
                             <span
                               class={`badge badge-xs absolute top-0.5 left-0.5 text-[9px] px-1 ${

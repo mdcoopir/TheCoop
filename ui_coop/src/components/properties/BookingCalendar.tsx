@@ -15,6 +15,10 @@ import { formatUsDate } from "~/lib/date-format";
 import { ActionLabel } from "~/components/ui/ActionLabel";
 import { createActionFeedback } from "~/lib/action-feedback";
 import PlusSavingsPromo from "~/components/membership/PlusSavingsPromo";
+import {
+  getDayRestrictionStatus,
+  type PropertyDateRestriction,
+} from "~/lib/date-restrictions";
 
 export interface CalendarBlockRange {
   id: string;
@@ -55,6 +59,7 @@ export interface BookingCalendarProps {
   maxGuests: number;
   blockedRanges: CalendarBlockRange[];
   rateOverrides: RateOverrideRange[];
+  dateRestrictions?: PropertyDateRestriction[];
   taxRules?: PropertyTaxRule[];
   previewMode?: boolean;
   onBookingCreated?: (bookingId: string, totalAmountCents: number) => void;
@@ -159,13 +164,37 @@ export default function BookingCalendar(props: BookingCalendarProps) {
     return Boolean(getNightBlock(dateIso));
   };
 
+  const getDateRestriction = (dateIso: string) =>
+    getDayRestrictionStatus(dateIso, props.dateRestrictions);
+
   const getBlockedTooltip = (dateIso: string): string | undefined => {
     if (dateIso < todayIso) return "Past date";
     const block = getNightBlock(dateIso);
-    if (!block) return undefined;
-    if (block.externalSource === "AIRBNB") return "Unavailable (booked on Airbnb)";
-    if (block.externalSource === "VRBO") return "Unavailable (booked on Vrbo)";
-    return "Unavailable";
+    if (block) {
+      if (block.externalSource === "AIRBNB") return "Unavailable (booked on Airbnb)";
+      if (block.externalSource === "VRBO") return "Unavailable (booked on Vrbo)";
+      return "Unavailable";
+    }
+    const rest = getDateRestriction(dateIso);
+    const labelSuffix = rest.labels.length > 0 ? ` (${rest.labels.join(", ")})` : "";
+    const s = checkIn();
+    const e = checkOut();
+    if (s && !e && dateIso > s) {
+      if (rest.noCheckOut) {
+        return `Check-out not allowed on this date${labelSuffix} — you can still stay through it`;
+      }
+      return undefined;
+    }
+    if (rest.noCheckIn && rest.noCheckOut) {
+      return `No check-in or check-out on this date${labelSuffix} — you can still stay through it`;
+    }
+    if (rest.noCheckIn) {
+      return `Check-in not allowed on this date${labelSuffix} — you can still stay through it`;
+    }
+    if (rest.noCheckOut) {
+      return `Check-out not allowed on this date${labelSuffix}`;
+    }
+    return undefined;
   };
 
   // Check whether every night in [startIso, endIso) is open
@@ -288,6 +317,14 @@ export default function BookingCalendar(props: BookingCalendarProps) {
     // Start new selection if nothing selected, both selected, or clicked before checkIn
     if (!currentIn || (currentIn && currentOut) || iso <= currentIn) {
       if (isNightBlocked(iso)) return;
+      const inRest = getDateRestriction(iso);
+      if (inRest.noCheckIn) {
+        const labelSuffix = inRest.labels.length > 0 ? ` (${inRest.labels.join(", ")})` : "";
+        setErrorMsg(
+          `Check-in is not allowed on ${formatUsDate(iso)}${labelSuffix}. You can still stay through this date by checking in earlier.`
+        );
+        return;
+      }
       setCheckIn(iso);
       setCheckOut(null);
       return;
@@ -296,6 +333,15 @@ export default function BookingCalendar(props: BookingCalendarProps) {
     // Selecting checkOut (note: checkOut itself can be the start date of a blocked range)
     if (!isRangeClear(currentIn, iso)) {
       setErrorMsg("Your selected dates overlap an unavailable date. Please choose another range.");
+      return;
+    }
+
+    const outRest = getDateRestriction(iso);
+    if (outRest.noCheckOut) {
+      const labelSuffix = outRest.labels.length > 0 ? ` (${outRest.labels.join(", ")})` : "";
+      setErrorMsg(
+        `Check-out is not allowed on ${formatUsDate(iso)}${labelSuffix}. Please pick an earlier or later check-out date.`
+      );
       return;
     }
 
@@ -554,15 +600,29 @@ export default function BookingCalendar(props: BookingCalendarProps) {
                           return Boolean(s && e && iso > s && iso < e);
                         };
 
+                        const dayRest = () => getDateRestriction(iso);
+                        const isRestrictedForCurrentStep = () => {
+                          const s = checkIn();
+                          const e = checkOut();
+                          if (s && !e && iso > s) {
+                            return dayRest().noCheckOut;
+                          }
+                          return dayRest().noCheckIn;
+                        };
+
                         // Allow clicking a blocked start date ONLY when picking checkOut
                         const isDisabled = () => {
                           const s = checkIn();
                           const e = checkOut();
                           if (s && !e && iso > s) {
-                            return !isRangeClear(s, iso);
+                            return !isRangeClear(s, iso) || dayRest().noCheckOut;
                           }
-                          return isNightBlocked(iso);
+                          return isNightBlocked(iso) || dayRest().noCheckIn;
                         };
+
+                        const isRestrictedOnly = () =>
+                          !isNightBlocked(iso) &&
+                          (dayRest().noCheckIn || dayRest().noCheckOut);
 
                         return (
                           <button
@@ -570,13 +630,17 @@ export default function BookingCalendar(props: BookingCalendarProps) {
                             disabled={isDisabled()}
                             title={getBlockedTooltip(iso)}
                             onClick={() => handleDateClick(iso)}
-                            class={`h-7 rounded-btn text-xs font-medium transition ${
+                            class={`relative h-7 rounded-btn text-xs font-medium transition ${
                               isStart() || isEnd()
                                 ? "bg-primary text-primary-content font-bold"
                                 : isInRange()
                                 ? "bg-primary/20 text-base-content"
+                                : isDisabled() && isRestrictedOnly() && isRestrictedForCurrentStep()
+                                ? "bg-warning/15 text-base-content/50 border border-warning/50 cursor-not-allowed"
                                 : isDisabled()
                                 ? "opacity-30 line-through cursor-not-allowed"
+                                : isRestrictedOnly()
+                                ? "border border-warning/50 hover:bg-base-300"
                                 : "hover:bg-base-300"
                             }`}
                           >
@@ -590,6 +654,15 @@ export default function BookingCalendar(props: BookingCalendarProps) {
               )}
             </For>
           </div>
+          <Show when={(props.dateRestrictions?.length ?? 0) > 0}>
+            <div class="pt-2 border-t border-base-300/60 flex items-center gap-1.5 text-[11px] opacity-80">
+              <span class="inline-block w-3 h-3 rounded bg-warning/20 border border-warning/60 shrink-0" />
+              <span>
+                Highlighted dates restrict check-in or check-out (hover for details) &mdash; you
+                can still stay through them.
+              </span>
+            </div>
+          </Show>
         </div>
 
         <Show when={errorMsg()}>

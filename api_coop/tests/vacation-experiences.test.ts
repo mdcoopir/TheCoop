@@ -81,6 +81,17 @@ describe("U.S. national vacation experiences catalog & recommendation engine", (
       propertyType: "entire_home",
     });
     assert.ok(napa.slice(0, 3).some((s) => s.slug === "wine-country"));
+
+    const branson = suggestExperiencesForProperty({
+      city: "Branson",
+      stateProvince: "MO",
+      propertyType: "condo",
+      amenities: ["pool", "free_parking"],
+    });
+    assert.ok(
+      branson.some((s) => s.slug === "watersports-boating"),
+      "Branson condo should suggest watersports-boating even when not lakefront"
+    );
   });
 
   it("resolves U.S. regions from state codes, full names, and ZIP prefixes", () => {

@@ -130,4 +130,56 @@ describe("BookingCalendar", () => {
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it("disables restricted dates for check-in/check-out while allowing guests to stay through them", async () => {
+    const today = new Date();
+    const y2 = today.getMonth() === 11 ? today.getFullYear() + 1 : today.getFullYear();
+    const m2 = ((today.getMonth() + 1) % 12) + 1;
+    const restrictedIso = `${y2}-${String(m2).padStart(2, "0")}-12`;
+
+    render(() => (
+      <BookingCalendar
+        propertyId="prop-holiday"
+        baseNightlyRateCents={15000}
+        cleaningFeeCents={7500}
+        securityDepositCents={0}
+        maxGuests={6}
+        blockedRanges={[]}
+        rateOverrides={[]}
+        dateRestrictions={[
+          {
+            id: "rest-1",
+            restrictedDate: restrictedIso,
+            noCheckIn: true,
+            noCheckOut: true,
+            repeatAnnually: false,
+            label: "Holiday",
+          },
+        ]}
+      />
+    ));
+
+    // Day 12 in the second displayed month is disabled as a check-in date
+    const day12Buttons = screen.getAllByRole("button", { name: "12" });
+    expect((day12Buttons[1] as HTMLButtonElement).disabled).toBe(true);
+
+    // Pick Day 10 as Check-In -> Day 12 is STILL disabled as Check-Out, but Day 14 (staying through Day 12) is enabled!
+    const day10Buttons = screen.getAllByRole("button", { name: "10" });
+    const day14Buttons = screen.getAllByRole("button", { name: "14" });
+    fireEvent.click(day10Buttons[1]!);
+
+    await waitFor(() => {
+      expect(screen.getByText("Select check-out")).toBeTruthy();
+      expect((screen.getAllByRole("button", { name: "12" })[1] as HTMLButtonElement).disabled).toBe(
+        true
+      );
+      expect((day14Buttons[1] as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    fireEvent.click(day14Buttons[1]!);
+
+    await waitFor(() => {
+      expect(screen.getByText("4 nights")).toBeTruthy();
+    });
+  });
 });

@@ -42,6 +42,18 @@ export interface PricingStrategyOption {
 
 export const PRICING_STRATEGY_OPTIONS: PricingStrategyOption[] = [
   {
+    id: "AI_DYNAMIC",
+    label: "AI Smart Pricing Agent",
+    tagline: "AI market-driven rate ± your offset",
+    description:
+      "Our specialized AI pricing agent analyzes nearby comps, amenities, and seasonal demand to price your property—plus or minus your specified dollar or % amount.",
+    enablesWeekendRates: true,
+    enablesSeasonalOverrides: true,
+    enablesLengthOfStayDiscounts: true,
+    enablesAiDynamicPricing: true,
+    requiresHostPlus: true,
+  },
+  {
     id: "FIXED_BASE",
     label: "Steady Flat Rate",
     tagline: "Simple & predictable year-round",
@@ -90,18 +102,6 @@ export const PRICING_STRATEGY_OPTIONS: PricingStrategyOption[] = [
     enablesWeekendRates: true,
     enablesSeasonalOverrides: true,
     enablesLengthOfStayDiscounts: true,
-  },
-  {
-    id: "AI_DYNAMIC",
-    label: "AI Smart Pricing Agent",
-    tagline: "AI market-driven rate ± your offset",
-    description:
-      "Our specialized AI pricing agent analyzes nearby comps, amenities, and seasonal demand to price your property—plus or minus your specified dollar or % amount.",
-    enablesWeekendRates: true,
-    enablesSeasonalOverrides: true,
-    enablesLengthOfStayDiscounts: true,
-    enablesAiDynamicPricing: true,
-    requiresHostPlus: true,
   },
 ];
 

@@ -8,9 +8,11 @@ import {
   platformPricing,
   properties,
   propertyCalendarBlocks,
+  propertyDateRestrictions,
   propertyRateOverrides,
   propertyTaxRules,
 } from "../db/schema.js";
+import { validateCheckInCheckOutDateRestrictions } from "./date-restrictions.service.js";
 import { verifyExternalAvailabilityBeforeBooking } from "./external-calendar.service.js";
 import { computeTieredForwardPacing } from "./ai-seasonal-refresh.service.js";
 import type { AiPricingProfile } from "./ai-pricing-profile.js";
@@ -107,6 +109,47 @@ export async function createPendingBooking(input: CreateBookingInput) {
     }
     if (input.guestCount > property.maxGuests) {
       throw Object.assign(new Error(`Maximum guests allowed is ${property.maxGuests}`), { statusCode: 400 });
+    }
+
+    // Enforce host-defined No Check-In / No Check-Out date restrictions (e.g. holidays)
+    let dateRestrictions: Array<{
+      id: string;
+      restrictedDate: string;
+      noCheckIn: boolean;
+      noCheckOut: boolean;
+      repeatAnnually: boolean;
+      label: string | null;
+    }> = [];
+    try {
+      const rawRules = await tx
+        .select({
+          id: propertyDateRestrictions.id,
+          restrictedDate: propertyDateRestrictions.restrictedDate,
+          noCheckIn: propertyDateRestrictions.noCheckIn,
+          noCheckOut: propertyDateRestrictions.noCheckOut,
+          repeatAnnually: propertyDateRestrictions.repeatAnnually,
+          label: propertyDateRestrictions.label,
+        })
+        .from(propertyDateRestrictions)
+        .where(eq(propertyDateRestrictions.propertyId, property.id));
+      if (Array.isArray(rawRules)) {
+        dateRestrictions = rawRules.filter(
+          (r) => r && typeof r.restrictedDate === "string" && typeof r.noCheckIn === "boolean"
+        );
+      }
+    } catch {
+      // Gracefully skip if migration is not yet applied
+    }
+    const restrictionCheck = validateCheckInCheckOutDateRestrictions(
+      input.checkIn,
+      input.checkOut,
+      dateRestrictions
+    );
+    if (!restrictionCheck.valid) {
+      throw Object.assign(
+        new Error(restrictionCheck.error ?? "Check-in or check-out is restricted on the selected date."),
+        { statusCode: 400 }
+      );
     }
 
     const [pricing] = await tx
