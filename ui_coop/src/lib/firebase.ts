@@ -1,16 +1,18 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
 import {
-    browserSessionPersistence,
-    getAuth,
-    setPersistence,
-    type Auth,
+  browserSessionPersistence,
+  getAuth,
+  setPersistence,
+  type Auth,
 } from "firebase/auth";
 
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-};
+function readClientEnv(
+  key: "VITE_FIREBASE_API_KEY" | "VITE_FIREBASE_AUTH_DOMAIN" | "VITE_FIREBASE_PROJECT_ID"
+): string | undefined {
+  const runtimeVal =
+    typeof window === "undefined" ? undefined : window.__APP_CONFIG__?.[key]?.trim();
+  return runtimeVal || (import.meta.env[key] as string | undefined)?.trim();
+}
 
 let app: FirebaseApp;
 let auth: Auth;
@@ -18,6 +20,11 @@ let authReady: Promise<Auth> | null = null;
 
 export function getClientAuth(): Auth {
   if (!app) {
+    const firebaseConfig = {
+      apiKey: readClientEnv("VITE_FIREBASE_API_KEY"),
+      authDomain: readClientEnv("VITE_FIREBASE_AUTH_DOMAIN"),
+      projectId: readClientEnv("VITE_FIREBASE_PROJECT_ID"),
+    };
     app = getApps()[0] ?? initializeApp(firebaseConfig);
   }
   if (!auth) {

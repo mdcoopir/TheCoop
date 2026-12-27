@@ -18,6 +18,7 @@ import type {
   AiPricingProfile,
   HostDefaultAiPricingProfile,
 } from "../services/ai-pricing-profile.js";
+import type { CommunicationPreferenceChannel } from "../services/communication-preferences.js";
 
 // Custom PostgreSQL column types for Cloud SQL extensions
 const daterange = customType<{ data: string }>({
@@ -141,6 +142,19 @@ export const users = pgTable("users", {
   avatarUrl: text("avatar_url"),
   emailNotificationsEnabled: boolean("email_notifications_enabled").default(true).notNull(),
   smsNotificationsEnabled: boolean("sms_notifications_enabled").default(true).notNull(),
+  communicationPreferences: jsonb("communication_preferences").$type<
+    CommunicationPreferenceChannel[] | null
+  >(),
+  communicationPreferenceNote: varchar("communication_preference_note", { length: 200 }),
+  defaultManagementMode: varchar("default_management_mode", { length: 20 })
+    .$type<"VMP" | "OWNERREZ">()
+    .default("VMP")
+    .notNull(),
+  ownerrezUserId: varchar("ownerrez_user_id", { length: 64 }),
+  ownerrezAccessToken: text("ownerrez_access_token"),
+  ownerrezRefreshToken: text("ownerrez_refresh_token"),
+  ownerrezTokenExpiresAt: timestamp("ownerrez_token_expires_at", { withTimezone: true }),
+  ownerrezConnectedAt: timestamp("ownerrez_connected_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -205,6 +219,14 @@ export const properties = pgTable("properties", {
   featuredSubscriptionId: varchar("featured_subscription_id", { length: 100 }),
   airbnbIcalUrl: text("airbnb_ical_url"),
   vrboIcalUrl: text("vrbo_ical_url"),
+  managementMode: varchar("management_mode", { length: 20 })
+    .$type<"VMP" | "OWNERREZ">()
+    .default("VMP")
+    .notNull(),
+  ownerrezPropertyId: varchar("ownerrez_property_id", { length: 64 }),
+  ownerrezIcalUrl: text("ownerrez_ical_url"),
+  ownerrezSyncedAt: timestamp("ownerrez_synced_at", { withTimezone: true }),
+  ownerrezSyncError: text("ownerrez_sync_error"),
   icalExportToken: varchar("ical_export_token", { length: 64 }),
   externalCalendarSyncedAt: timestamp("external_calendar_synced_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -248,6 +270,7 @@ export const bookings = pgTable("bookings", {
   payoutTransferId: varchar("payout_transfer_id", { length: 100 }).unique(),
   payoutAt: timestamp("payout_at", { withTimezone: true }),
   payoutAttemptCount: integer("payout_attempt_count").default(0).notNull(),
+  ownerrezBookingId: varchar("ownerrez_booking_id", { length: 64 }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -648,7 +671,9 @@ export const hostMessageTemplates = pgTable("host_message_templates", {
     .references(() => users.id, { onDelete: "cascade" }),
   propertyId: uuid("property_id").references(() => properties.id, { onDelete: "cascade" }),
   triggerType: varchar("trigger_type", { length: 40 }).notNull(),
+  anchorEvent: varchar("anchor_event", { length: 32 }),
   offsetHours: integer("offset_hours").default(0).notNull(),
+  minStayNights: smallint("min_stay_nights"),
   title: varchar("title", { length: 120 }).notNull(),
   bodyTemplate: text("body_template").notNull(),
   isEnabled: boolean("is_enabled").default(true).notNull(),

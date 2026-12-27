@@ -35,6 +35,8 @@ describe("AdminConsoleTabs", () => {
     expect(screen.getByRole("tab", { name: /Platform Pricing/i }).getAttribute("aria-selected")).toBe(
       "true"
     );
+    expect(screen.getByRole("tab", { name: /Platform Finance/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /Tax & 1099/i })).toBeTruthy();
     expect(screen.getByRole("tab", { name: /Discounts & Groups/i })).toBeTruthy();
     expect(screen.getByRole("tab", { name: /System Banners/i })).toBeTruthy();
     expect(screen.getByRole("tab", { name: /Cancellation Policies/i })).toBeTruthy();
@@ -49,6 +51,14 @@ describe("AdminConsoleTabs", () => {
     expect(screen.getByRole("tab", { name: /Ad Moderation/i }).getAttribute("aria-selected")).toBe(
       "true"
     );
+
+    fireEvent.click(screen.getByRole("tab", { name: /Platform Finance/i }));
+    flush();
+    expect(onSelect).toHaveBeenCalledWith("finance");
+
+    fireEvent.click(screen.getByRole("tab", { name: /Tax & 1099/i }));
+    flush();
+    expect(onSelect).toHaveBeenCalledWith("tax");
   });
 
   it("shows Test Tools tab when showTestTools is true", () => {

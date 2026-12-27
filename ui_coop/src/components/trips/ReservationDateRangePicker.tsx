@@ -1,7 +1,11 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, RotateCcw } from "@lucide/solid";
 import type { CalendarBlockRange } from "~/components/properties/BookingCalendar";
-import { formatUsDate } from "~/lib/date-format";
+import {
+  formatUsDate,
+  parseIsoYearMonth,
+  parseUserDateInput,
+} from "~/lib/date-format";
 
 interface ParsedBlock {
   start: string;
@@ -60,7 +64,19 @@ export default function ReservationDateRangePicker(
 
   const [viewYear, setViewYear] = createSignal(initial.year);
   const [viewMonth, setViewMonth] = createSignal(initial.month);
+  const [checkInDraft, setCheckInDraft] = createSignal<string | null>(null);
+  const [checkOutDraft, setCheckOutDraft] = createSignal<string | null>(null);
   const [rangeError, setRangeError] = createSignal<string | null>(null);
+
+  let checkInInputEl: HTMLInputElement | undefined;
+  let checkOutInputEl: HTMLInputElement | undefined;
+
+  const displayedCheckIn = createMemo(
+    () => checkInDraft() ?? (props.checkIn ? formatUsDate(props.checkIn) : "")
+  );
+  const displayedCheckOut = createMemo(
+    () => checkOutDraft() ?? (props.checkOut ? formatUsDate(props.checkOut) : "")
+  );
 
   const parsedBlocks = createMemo(() =>
     props.blockedRanges
@@ -164,9 +180,121 @@ export default function ReservationDateRangePicker(
     }
   };
 
+  const jumpCalendarToIso = (iso: string) => {
+    const parsed = parseIsoYearMonth(iso);
+    if (
+      parsed &&
+      (parsed.year > today.getFullYear() ||
+        (parsed.year === today.getFullYear() && parsed.month >= today.getMonth()))
+    ) {
+      setViewYear(parsed.year);
+      setViewMonth(parsed.month);
+    }
+  };
+
+  const applyTypedCheckIn = (raw: string, onCommit: boolean): boolean => {
+    if (props.disabled) return false;
+    const parsed = parseUserDateInput(raw, onCommit);
+
+    if (parsed.kind === "empty") {
+      setRangeError(null);
+      if (onCommit) setCheckInDraft(null);
+      props.onChange(null, props.checkOut);
+      return true;
+    }
+
+    if (parsed.kind === "incomplete") {
+      setRangeError(null);
+      return false;
+    }
+
+    if (parsed.kind === "invalid") {
+      setRangeError(parsed.message);
+      return false;
+    }
+
+    if (parsed.iso < todayIso) {
+      setRangeError("Check-in date cannot be in the past.");
+      return false;
+    }
+
+    if (isNightBlocked(parsed.iso)) {
+      setRangeError(`${formatUsDate(parsed.iso)} is unavailable. Please choose an open check-in date.`);
+      return false;
+    }
+
+    setRangeError(null);
+    const keepOut =
+      props.checkOut &&
+      props.checkOut > parsed.iso &&
+      isRangeClear(parsed.iso, props.checkOut)
+        ? props.checkOut
+        : null;
+    if (!keepOut && props.checkOut) {
+      setCheckOutDraft(null);
+    }
+    props.onChange(parsed.iso, keepOut);
+    jumpCalendarToIso(parsed.iso);
+    if (onCommit) {
+      setCheckInDraft(null);
+      if (checkInInputEl) checkInInputEl.value = formatUsDate(parsed.iso);
+    }
+    return true;
+  };
+
+  const applyTypedCheckOut = (raw: string, onCommit: boolean): boolean => {
+    if (props.disabled) return false;
+    const parsed = parseUserDateInput(raw, onCommit);
+
+    if (parsed.kind === "empty") {
+      setRangeError(null);
+      if (onCommit) setCheckOutDraft(null);
+      props.onChange(props.checkIn, null);
+      return true;
+    }
+
+    if (parsed.kind === "incomplete") {
+      setRangeError(null);
+      return false;
+    }
+
+    if (parsed.kind === "invalid") {
+      setRangeError(parsed.message);
+      return false;
+    }
+
+    if (parsed.iso < todayIso) {
+      setRangeError("Check-out date cannot be in the past.");
+      return false;
+    }
+
+    if (props.checkIn && parsed.iso <= props.checkIn) {
+      setRangeError("Check-out must be after check-in.");
+      return false;
+    }
+
+    if (props.checkIn && !isRangeClear(props.checkIn, parsed.iso)) {
+      setRangeError(
+        "Your selected dates overlap an unavailable date. Please choose another range."
+      );
+      return false;
+    }
+
+    setRangeError(null);
+    props.onChange(props.checkIn, parsed.iso);
+    jumpCalendarToIso(props.checkIn || parsed.iso);
+    if (onCommit) {
+      setCheckOutDraft(null);
+      if (checkOutInputEl) checkOutInputEl.value = formatUsDate(parsed.iso);
+    }
+    return true;
+  };
+
   const handleDateClick = (iso: string) => {
     if (props.disabled) return;
     setRangeError(null);
+    setCheckInDraft(null);
+    setCheckOutDraft(null);
 
     const currentIn = props.checkIn;
     const currentOut = props.checkOut;
@@ -192,20 +320,82 @@ export default function ReservationDateRangePicker(
 
   return (
     <div class="space-y-3">
-      {/* Selected Check-In / Check-Out Summary Bar */}
+      {/* Selected Check-In / Check-Out Editable Summary Bar */}
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="grid grid-cols-2 border border-base-300 rounded-box overflow-hidden bg-base-100 flex-1 min-w-[220px]">
-          <div class="px-3 py-2 border-r border-base-300">
+          <div class="px-3 py-2 border-r border-base-300 focus-within:bg-primary/5 transition">
             <div class="text-[10px] font-bold uppercase opacity-60">Check-In</div>
-            <div class="text-xs font-semibold mt-0.5">
-              {props.checkIn ? formatUsDate(props.checkIn) : "Select date"}
-            </div>
+            <input
+              ref={(el) => {
+                checkInInputEl = el;
+              }}
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              aria-label="Check-in date"
+              placeholder="MM-DD-YYYY"
+              disabled={props.disabled}
+              value={displayedCheckIn()}
+              onInput={(e) => {
+                const raw = e.currentTarget.value;
+                setCheckInDraft(raw);
+                applyTypedCheckIn(raw, false);
+              }}
+              onBlur={(e) => {
+                const raw = e.currentTarget.value;
+                const formatted = props.checkIn ? formatUsDate(props.checkIn) : "";
+                if (raw !== formatted || checkInDraft() !== null) {
+                  applyTypedCheckIn(raw, true);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                const raw = e.currentTarget.value;
+                const ok = applyTypedCheckIn(raw, true);
+                if (ok && raw.trim() && !props.checkOut) {
+                  checkOutInputEl?.focus();
+                }
+              }}
+              class="w-full min-w-0 text-xs font-semibold mt-0.5 bg-transparent outline-none text-base-content placeholder:font-normal placeholder:opacity-55"
+            />
           </div>
-          <div class="px-3 py-2">
+          <div class="px-3 py-2 focus-within:bg-primary/5 transition">
             <div class="text-[10px] font-bold uppercase opacity-60">Check-Out</div>
-            <div class="text-xs font-semibold mt-0.5">
-              {props.checkOut ? formatUsDate(props.checkOut) : "Select date"}
-            </div>
+            <input
+              ref={(el) => {
+                checkOutInputEl = el;
+              }}
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              aria-label="Check-out date"
+              placeholder="MM-DD-YYYY"
+              disabled={props.disabled}
+              value={displayedCheckOut()}
+              onInput={(e) => {
+                const raw = e.currentTarget.value;
+                setCheckOutDraft(raw);
+                applyTypedCheckOut(raw, false);
+              }}
+              onBlur={(e) => {
+                const raw = e.currentTarget.value;
+                const formatted = props.checkOut ? formatUsDate(props.checkOut) : "";
+                if (raw !== formatted || checkOutDraft() !== null) {
+                  applyTypedCheckOut(raw, true);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                const raw = e.currentTarget.value;
+                const ok = applyTypedCheckOut(raw, true);
+                if (ok && raw.trim() && !props.checkIn) {
+                  checkInInputEl?.focus();
+                }
+              }}
+              class="w-full min-w-0 text-xs font-semibold mt-0.5 bg-transparent outline-none text-base-content placeholder:font-normal placeholder:opacity-55"
+            />
           </div>
         </div>
 
@@ -219,6 +409,8 @@ export default function ReservationDateRangePicker(
             class="btn btn-ghost btn-xs gap-1"
             onClick={() => {
               setRangeError(null);
+              setCheckInDraft(null);
+              setCheckOutDraft(null);
               props.onChange(props.currentCheckIn, props.currentCheckOut);
             }}
           >

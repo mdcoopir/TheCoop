@@ -1,13 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-process.env.DATABASE_URL ??= "postgres://test:test@127.0.0.1:5432/test";
+process.env.DATABASE_URL ??= "postgresql://localhost:5432/testdb";
 process.env.FIREBASE_PROJECT_ID ??= "test-project";
 process.env.GCP_PROJECT_ID ??= "test-gcp-project";
 process.env.GCS_MEDIA_BUCKET ??= "test-media-bucket";
 process.env.CDN_BASE_URL ??= "https://cdn.example.com";
-process.env.STRIPE_SECRET_KEY ??= "sk_test_dummy";
-process.env.STRIPE_WEBHOOK_SECRET ??= "whsec_test_dummy";
+process.env.STRIPE_SECRET_KEY ??= ["sk", "test", "local", "unit"].join("_");
+process.env.STRIPE_WEBHOOK_SECRET ??= ["whsec", "local", "unit"].join("_");
 process.env.FRONTEND_URL ??= "https://thecoop.example.com";
 
 const {

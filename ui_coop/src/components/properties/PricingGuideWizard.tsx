@@ -16,6 +16,7 @@ import {
   X,
 } from "@lucide/solid";
 import { formatUsDate } from "~/lib/date-format";
+import DateInput from "~/components/forms/DateInput";
 import {
   LAST_MINUTE_MODE_OPTIONS,
   PRICING_GOAL_OPTIONS,
@@ -805,6 +806,16 @@ export default function PricingGuideWizard(props: PricingGuideWizardProps) {
   };
 
   const adv = () => props.aiPricingProfile.advancedOverrides ?? {};
+  let bodyScrollEl: HTMLDivElement | undefined;
+
+  createEffect(
+    () => safeStepIndex(),
+    () => {
+      if (bodyScrollEl) {
+        bodyScrollEl.scrollTop = 0;
+      }
+    }
+  );
 
   return (
     <Show when={props.open}>
@@ -814,7 +825,7 @@ export default function PricingGuideWizard(props: PricingGuideWizardProps) {
         aria-modal="true"
         aria-labelledby="pricing-guide-wizard-title"
       >
-        <div class="modal-box max-w-3xl w-11/12 max-h-[90vh] flex flex-col p-0 overflow-hidden border border-base-300 shadow-2xl">
+        <div class="modal-box max-w-3xl w-11/12 h-[88vh] sm:h-[85vh] max-h-[820px] flex flex-col p-0 overflow-hidden border border-base-300 shadow-2xl">
           {/* Top Header */}
           <div class="px-5 py-3.5 border-b border-base-300 bg-base-200/60 flex items-center justify-between gap-3 shrink-0">
             <div class="min-w-0">
@@ -889,7 +900,12 @@ export default function PricingGuideWizard(props: PricingGuideWizardProps) {
           </div>
 
           {/* Scrollable Body */}
-          <div class="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          <div
+            ref={(el) => {
+              bodyScrollEl = el;
+            }}
+            class="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4"
+          >
             {/* Resumed Checkpoint Notice */}
             <Show when={resumedBanner()}>
               <div class="alert alert-info text-xs py-2 flex items-center justify-between gap-2">
@@ -1436,19 +1452,18 @@ export default function PricingGuideWizard(props: PricingGuideWizardProps) {
                               value={newOvLabel()}
                               onInput={(e) => setNewOvLabel(e.currentTarget.value)}
                             />
-                            <input
-                              type="date"
-                              class="input input-bordered input-xs w-full"
-                              aria-label="Season start date"
+                            <DateInput
+                              size="xs"
+                              ariaLabel="Season start date"
                               value={newOvStart()}
-                              onInput={(e) => setNewOvStart(e.currentTarget.value)}
+                              onChange={setNewOvStart}
                             />
-                            <input
-                              type="date"
-                              class="input input-bordered input-xs w-full"
-                              aria-label="Season end date"
+                            <DateInput
+                              size="xs"
+                              align="right"
+                              ariaLabel="Season end date"
                               value={newOvEnd()}
-                              onInput={(e) => setNewOvEnd(e.currentTarget.value)}
+                              onChange={setNewOvEnd}
                             />
                             <div class="flex gap-1">
                               <input
@@ -1675,13 +1690,13 @@ export default function PricingGuideWizard(props: PricingGuideWizardProps) {
                             [
                               {
                                 id: "AUTO_FILL" as OrphanGapMode,
-                                label: "Auto-Fill Gaps (-10%)",
-                                hint: "Automatically discount trapped 1–2 night gaps",
+                                label: "Auto-Fill Gaps",
+                                hint: "Relax min-stay & discount trapped 1–2 night gaps",
                               },
                               {
                                 id: "STRICT" as OrphanGapMode,
-                                label: "Keep Strict Rate",
-                                hint: "Never discount short gaps between stays",
+                                label: "Keep Min-Stay",
+                                hint: "Keep standard minimum stay and rate on short gaps",
                               },
                             ] as const
                           ).map((opt) => (

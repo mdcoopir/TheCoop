@@ -18,6 +18,7 @@ import {
 import { getApiBaseUrl } from "~/lib/api-config";
 import { useAuth } from "~/lib/auth-context";
 import { formatUsDate, formatUsDateRange } from "~/lib/date-format";
+import DateInput from "~/components/forms/DateInput";
 import { ActionLabel } from "~/components/ui/ActionLabel";
 import { createActionFeedback } from "~/lib/action-feedback";
 import {
@@ -1212,8 +1213,11 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
                   Date Rates
                 </h2>
                 <p class="text-xs opacity-75 mt-0.5">
-                  All future dates default to available. Click dates below to mark off unavailable
-                  personal/maintenance stays or set custom nightly rates.
+                  All future dates default to available. Click dates below (or enter dates in
+                  Manage Dates) to <strong>Block</strong> personal/maintenance stays, set{" "}
+                  <strong>Custom Rates</strong>, or add <strong>No In/Out</strong> rules to prevent
+                  check-in or check-out on holidays and specific dates while still allowing guests
+                  to stay through them.
                 </p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
@@ -1831,28 +1835,29 @@ export default function HostCalendarPanel(props: HostCalendarPanelProps) {
               </Show>
 
               <div class="grid grid-cols-2 gap-2">
-                <label class="form-control">
+                <div class="form-control">
                   <span class="label-text text-[11px] font-semibold mb-1">
                     {actionMode() === "restrict" ? "Date (or Range Start)" : "Start Date"}
                   </span>
-                  <input
-                    type="date"
-                    class="input input-bordered input-xs w-full"
+                  <DateInput
+                    size="xs"
+                    ariaLabel={actionMode() === "restrict" ? "Date (or Range Start)" : "Start Date"}
                     value={selStart()}
-                    onInput={(e) => setSelStart(e.currentTarget.value)}
+                    onChange={setSelStart}
                   />
-                </label>
-                <label class="form-control">
+                </div>
+                <div class="form-control">
                   <span class="label-text text-[11px] font-semibold mb-1">
                     {actionMode() === "restrict" ? "Through Date (opt)" : "Checkout Date"}
                   </span>
-                  <input
-                    type="date"
-                    class="input input-bordered input-xs w-full"
+                  <DateInput
+                    size="xs"
+                    align="right"
+                    ariaLabel={actionMode() === "restrict" ? "Through Date (optional)" : "Checkout Date"}
                     value={selEnd()}
-                    onInput={(e) => setSelEnd(e.currentTarget.value)}
+                    onChange={setSelEnd}
                   />
-                </label>
+                </div>
               </div>
 
               <Show when={actionMode() === "restrict"}>

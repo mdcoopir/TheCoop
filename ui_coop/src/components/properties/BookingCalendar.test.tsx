@@ -182,4 +182,50 @@ describe("BookingCalendar", () => {
       expect(screen.getByText("4 nights")).toBeTruthy();
     });
   });
+
+  it("lets guests type check-in and check-out dates directly and validates unavailable or restricted dates", async () => {
+    const today = new Date();
+    const y2 = today.getMonth() === 11 ? today.getFullYear() + 1 : today.getFullYear();
+    const m2 = ((today.getMonth() + 1) % 12) + 1;
+    const mm = String(m2).padStart(2, "0");
+
+    render(() => (
+      <BookingCalendar
+        propertyId="prop-typed"
+        baseNightlyRateCents={15000}
+        cleaningFeeCents={7500}
+        securityDepositCents={0}
+        maxGuests={6}
+        blockedRanges={[
+          {
+            id: "blk-1",
+            blockedDates: `[${y2}-${mm}-18,${y2}-${mm}-20)`,
+            reason: "BOOKED",
+          },
+        ]}
+        rateOverrides={[]}
+      />
+    ));
+
+    const checkInInput = screen.getByRole("textbox", { name: /check-in date/i }) as HTMLInputElement;
+    const checkOutInput = screen.getByRole("textbox", { name: /check-out date/i }) as HTMLInputElement;
+
+    // Typing an unavailable date shows an error
+    fireEvent.input(checkInInput, { target: { value: `${mm}-18-${y2}` } });
+    await waitFor(() => {
+      expect(screen.getByText(/unavailable/i)).toBeTruthy();
+    });
+
+    // Typing valid open dates updates nights and normalizes to MM-DD-YYYY on blur
+    fireEvent.input(checkInInput, { target: { value: `${m2}/10/${y2}` } });
+    fireEvent.blur(checkInInput);
+    fireEvent.input(checkOutInput, { target: { value: `${m2}/14/${y2}` } });
+    fireEvent.blur(checkOutInput);
+
+    await waitFor(() => {
+      expect(checkInInput.value).toBe(`${mm}-10-${y2}`);
+      expect(checkOutInput.value).toBe(`${mm}-14-${y2}`);
+      expect(screen.getByText("4 nights")).toBeTruthy();
+    });
+  });
 });

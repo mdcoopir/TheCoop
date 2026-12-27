@@ -65,7 +65,12 @@ export default function StripePaymentForm(props: StripePaymentFormProps) {
         : undefined;
 
       void (async () => {
-        const stripe = await loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY);
+        const publishableKey =
+          (typeof window === "undefined"
+            ? undefined
+            : window.__APP_CONFIG__?.VITE_STRIPE_PUBLISHABLE_KEY?.trim()) ||
+          import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY?.trim();
+        const stripe = publishableKey ? await loadStripe(publishableKey) : null;
         if (cancelled) return;
 
         if (!stripe) {

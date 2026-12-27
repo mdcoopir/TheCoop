@@ -15,6 +15,7 @@ import StripePaymentForm from "~/components/checkout/StripePaymentForm";
 import PlusSavingsPromo, { type PromoPlusPlan } from "~/components/membership/PlusSavingsPromo";
 import { formatUsd, loadPlatformPricing, type PlatformPricing } from "~/lib/platform-pricing";
 import { formatUsDateRange } from "~/lib/date-format";
+import DateInput from "~/components/forms/DateInput";
 import { ActionLabel } from "~/components/ui/ActionLabel";
 import { createActionFeedback } from "~/lib/action-feedback";
 
@@ -248,6 +249,25 @@ export default function SelfServeAdsPanel() {
     });
     if (!putRes.ok) {
       throw new Error("Banner upload to Google Cloud Storage failed.");
+    }
+
+    const verifyRes = await fetch(`${getApiBaseUrl()}/api/uploads/verify-image`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        imageUrl: signData.publicUrl,
+        context: "ad banner image",
+      }),
+    });
+    if (!verifyRes.ok) {
+      const verifyErr = (await verifyRes.json().catch(() => ({}))) as { error?: string };
+      throw new Error(
+        verifyErr.error ||
+          "Banner image did not pass our PG-13 content safety verifier. Please choose a different image."
+      );
     }
 
     return signData.publicUrl as string;
@@ -608,26 +628,27 @@ export default function SelfServeAdsPanel() {
           </label>
 
           <div class="grid grid-cols-2 gap-2">
-            <label class="form-control">
+            <div class="form-control">
               <span class="label-text text-xs font-semibold mb-1">Start Date</span>
-              <input
-                type="date"
-                class="input input-bordered input-sm w-full"
+              <DateInput
+                size="sm"
+                ariaLabel="Campaign start date"
                 value={startDate()}
-                onInput={(e) => setStartDate(e.currentTarget.value)}
+                onChange={setStartDate}
                 required
               />
-            </label>
-            <label class="form-control">
+            </div>
+            <div class="form-control">
               <span class="label-text text-xs font-semibold mb-1">End Date</span>
-              <input
-                type="date"
-                class="input input-bordered input-sm w-full"
+              <DateInput
+                size="sm"
+                align="right"
+                ariaLabel="Campaign end date"
                 value={endDate()}
-                onInput={(e) => setEndDate(e.currentTarget.value)}
+                onChange={setEndDate}
                 required
               />
-            </label>
+            </div>
           </div>
 
           {/* Direct GCS Banner Image Upload */}
@@ -833,26 +854,27 @@ export default function SelfServeAdsPanel() {
                   </label>
 
                   <div class="grid grid-cols-2 gap-2">
-                    <label class="form-control">
+                    <div class="form-control">
                       <span class="label-text text-xs font-semibold mb-1">Start Date</span>
-                      <input
-                        type="date"
-                        class="input input-bordered input-sm w-full"
+                      <DateInput
+                        size="sm"
+                        ariaLabel="Edit campaign start date"
                         value={editStartDate()}
-                        onInput={(e) => setEditStartDate(e.currentTarget.value)}
+                        onChange={setEditStartDate}
                         required
                       />
-                    </label>
-                    <label class="form-control">
+                    </div>
+                    <div class="form-control">
                       <span class="label-text text-xs font-semibold mb-1">End Date</span>
-                      <input
-                        type="date"
-                        class="input input-bordered input-sm w-full"
+                      <DateInput
+                        size="sm"
+                        align="right"
+                        ariaLabel="Edit campaign end date"
                         value={editEndDate()}
-                        onInput={(e) => setEditEndDate(e.currentTarget.value)}
+                        onChange={setEditEndDate}
                         required
                       />
-                    </label>
+                    </div>
                   </div>
 
                   <Show when={editCampaignDays() > 0 && pricing()}>

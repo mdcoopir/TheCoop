@@ -29,6 +29,16 @@ import {
   strategySupportsWeekendRates,
 } from "../services/pricing-strategy.service.js";
 import { hostDefaultAiPricingProfileSchema } from "../services/ai-pricing-profile.js";
+import {
+  communicationPreferenceNoteSchema,
+  communicationPreferencesSchema,
+  sanitizeCommunicationPreferences,
+} from "../services/communication-preferences.js";
+import {
+  buildPg13RejectionPayload,
+  verifyImageUrlPg13,
+  verifyTextFieldsPg13,
+} from "../services/content-moderation.service.js";
 
 const router = Router();
 
@@ -105,6 +115,10 @@ function serializeUserProfile(user: typeof users.$inferSelect) {
     avatarUrl: user.avatarUrl,
     emailNotificationsEnabled: user.emailNotificationsEnabled ?? true,
     smsNotificationsEnabled: user.smsNotificationsEnabled ?? true,
+    communicationPreferences: sanitizeCommunicationPreferences(user.communicationPreferences),
+    communicationPreferenceNote: user.communicationPreferenceNote ?? null,
+    defaultManagementMode: user.defaultManagementMode ?? "VMP",
+    ownerrezConnected: Boolean(user.ownerrezAccessToken),
   };
 }
 
@@ -138,6 +152,8 @@ const syncUserSchema = z.object({
   vacationExperiences: experienceSlugListSchema.nullable().optional(),
   emailNotificationsEnabled: z.boolean().optional(),
   smsNotificationsEnabled: z.boolean().optional(),
+  communicationPreferences: communicationPreferencesSchema.nullable().optional(),
+  communicationPreferenceNote: communicationPreferenceNoteSchema,
 });
 
 const updateProfileSchema = z.object({
@@ -156,6 +172,9 @@ const updateProfileSchema = z.object({
   vacationExperiences: experienceSlugListSchema.nullable().optional(),
   emailNotificationsEnabled: z.boolean().optional(),
   smsNotificationsEnabled: z.boolean().optional(),
+  communicationPreferences: communicationPreferencesSchema.nullable().optional(),
+  communicationPreferenceNote: communicationPreferenceNoteSchema,
+  defaultManagementMode: z.enum(["VMP", "OWNERREZ"]).optional(),
 });
 
 // ===========================================================================
@@ -309,6 +328,17 @@ router.post(
             ...(body.smsNotificationsEnabled !== undefined
               ? { smsNotificationsEnabled: body.smsNotificationsEnabled }
               : {}),
+            ...(body.communicationPreferences !== undefined
+              ? {
+                  communicationPreferences:
+                    body.communicationPreferences && body.communicationPreferences.length > 0
+                      ? body.communicationPreferences
+                      : null,
+                }
+              : {}),
+            ...(body.communicationPreferenceNote !== undefined
+              ? { communicationPreferenceNote: body.communicationPreferenceNote }
+              : {}),
             updatedAt: now,
           })
           .where(eq(users.id, existing.id))
@@ -345,6 +375,11 @@ router.post(
             body.vacationExperiences && body.vacationExperiences.length > 0
               ? body.vacationExperiences
               : null,
+          communicationPreferences:
+            body.communicationPreferences && body.communicationPreferences.length > 0
+              ? body.communicationPreferences
+              : null,
+          communicationPreferenceNote: body.communicationPreferenceNote ?? null,
           avatarUrl: body.avatarUrl ?? gcpPhotoUrl ?? null,
         })
         .returning();
@@ -382,6 +417,32 @@ router.patch(
 
       const body = req.body as z.infer<typeof updateProfileSchema>;
 
+      const profileTextCheck = await verifyTextFieldsPg13(
+        [
+          { label: "First Name", value: body.firstName },
+          { label: "Last Name", value: body.lastName },
+          { label: "Communication Note", value: body.communicationPreferenceNote },
+        ],
+        { context: "profile" }
+      );
+      if (!profileTextCheck.allowed) {
+        return res
+          .status(422)
+          .json(buildPg13RejectionPayload("profile", profileTextCheck));
+      }
+
+      if (body.avatarUrl && body.avatarUrl !== user.avatarUrl) {
+        const avatarCheck = await verifyImageUrlPg13({
+          imageUrl: body.avatarUrl,
+          context: "profile photo",
+        });
+        if (!avatarCheck.allowed) {
+          return res
+            .status(422)
+            .json(buildPg13RejectionPayload("profile photo", avatarCheck));
+        }
+      }
+
       const [updated] = await db
         .update(users)
         .set({
@@ -415,6 +476,20 @@ router.patch(
             : {}),
           ...(body.smsNotificationsEnabled !== undefined
             ? { smsNotificationsEnabled: body.smsNotificationsEnabled }
+            : {}),
+          ...(body.defaultManagementMode !== undefined
+            ? { defaultManagementMode: body.defaultManagementMode }
+            : {}),
+          ...(body.communicationPreferences !== undefined
+            ? {
+                communicationPreferences:
+                  body.communicationPreferences && body.communicationPreferences.length > 0
+                    ? body.communicationPreferences
+                    : null,
+              }
+            : {}),
+          ...(body.communicationPreferenceNote !== undefined
+            ? { communicationPreferenceNote: body.communicationPreferenceNote }
             : {}),
           ...(body.role !== undefined && user.role !== "ADMIN" ? { role: body.role } : {}),
           updatedAt: new Date(),

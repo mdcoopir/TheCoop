@@ -1,0 +1,96 @@
+# Fast UI-only build & deploy (SolidJS SPA on Cloud Run)
+# Usage: gcloud builds submit --project=vmp-test-517517 --config=cloudbuild.web.yaml .
+
+options:
+  machineType: E2_HIGHCPU_8
+  logging: CLOUD_LOGGING_ONLY
+
+substitutions:
+  _REGION: us-west4
+  _AR_REPO: the-coop
+  _WEB_SERVICE: coop-web
+  _WEB_SERVICE_ACCOUNT: coop-web-sa
+  _API_PUBLIC_URL: https://coop-api-zajn2lqr4a-wn.a.run.app
+  _FIREBASE_PROJECT_ID: thecoop-516021
+  _VITE_FIREBASE_AUTH_DOMAIN: thecoop-516021.firebaseapp.com
+  _VITE_ADSENSE_CLIENT_ID: ca-pub-3815935123795852
+  _VITE_ADSENSE_SLOT_HOME_HERO: ""
+  _VITE_ADSENSE_SLOT_SEARCH_TOP: ""
+  _VITE_ADSENSE_SLOT_LISTING_SIDEBAR: ""
+  # Set _VITE_ADSENSE_TEST_MODE="false" for production builds
+  _VITE_ADSENSE_TEST_MODE: "true"
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    id: build-web-deps
+    waitFor: ['-']
+    env: ['DOCKER_BUILDKIT=1']
+    args:
+      - build
+      - --target=deps
+      - --build-arg=BUILDKIT_INLINE_CACHE=1
+      - --cache-from=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:deps-cache
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:deps-cache
+      - ./ui_coop
+
+  - name: gcr.io/cloud-builders/docker
+    id: push-web-cache
+    waitFor: [build-web-deps]
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:deps-cache
+
+  - name: gcr.io/cloud-builders/docker
+    id: build-web
+    waitFor: [build-web-deps]
+    env: ['DOCKER_BUILDKIT=1']
+    args:
+      - build
+      - --build-arg=BUILDKIT_INLINE_CACHE=1
+      - --cache-from=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:deps-cache
+      - --cache-from=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:latest
+      - --build-arg=VITE_API_URL=${_API_PUBLIC_URL}
+      - --build-arg=VITE_FIREBASE_AUTH_DOMAIN=${_VITE_FIREBASE_AUTH_DOMAIN}
+      - --build-arg=VITE_FIREBASE_PROJECT_ID=${_FIREBASE_PROJECT_ID}
+      - --build-arg=VITE_ADSENSE_CLIENT_ID=${_VITE_ADSENSE_CLIENT_ID}
+      - --build-arg=VITE_ADSENSE_SLOT_HOME_HERO=${_VITE_ADSENSE_SLOT_HOME_HERO}
+      - --build-arg=VITE_ADSENSE_SLOT_SEARCH_TOP=${_VITE_ADSENSE_SLOT_SEARCH_TOP}
+      - --build-arg=VITE_ADSENSE_SLOT_LISTING_SIDEBAR=${_VITE_ADSENSE_SLOT_LISTING_SIDEBAR}
+      - --build-arg=VITE_ADSENSE_TEST_MODE=${_VITE_ADSENSE_TEST_MODE}
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:${BUILD_ID}
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:latest
+      - ./ui_coop
+
+  - name: gcr.io/cloud-builders/docker
+    id: push-web
+    waitFor: [build-web]
+    entrypoint: sh
+    args:
+      - -c
+      - |
+        docker push ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:${BUILD_ID} &&
+        docker push ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:latest
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    id: deploy-web
+    waitFor: [push-web]
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_WEB_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_WEB_SERVICE}:${BUILD_ID}
+      - --region=${_REGION}
+      - --platform=managed
+      - --service-account=${_WEB_SERVICE_ACCOUNT}@${PROJECT_ID}.iam.gserviceaccount.com
+      - --allow-unauthenticated
+      - --port=8080
+      - --cpu=1
+      - --memory=512Mi
+      - --min-instances=0
+      - --max-instances=10
+      - --update-env-vars=VITE_API_URL=${_API_PUBLIC_URL},VITE_FIREBASE_AUTH_DOMAIN=${_VITE_FIREBASE_AUTH_DOMAIN},VITE_FIREBASE_PROJECT_ID=${_FIREBASE_PROJECT_ID},VITE_ADSENSE_CLIENT_ID=${_VITE_ADSENSE_CLIENT_ID},VITE_ADSENSE_SLOT_HOME_HERO=${_VITE_ADSENSE_SLOT_HOME_HERO},VITE_ADSENSE_SLOT_SEARCH_TOP=${_VITE_ADSENSE_SLOT_SEARCH_TOP},VITE_ADSENSE_SLOT_LISTING_SIDEBAR=${_VITE_ADSENSE_SLOT_LISTING_SIDEBAR},VITE_ADSENSE_TEST_MODE=${_VITE_ADSENSE_TEST_MODE}
+      - --set-secrets=VITE_FIREBASE_API_KEY=coop-firebase-api-key:latest,VITE_STRIPE_PUBLISHABLE_KEY=coop-stripe-publishable-key:latest

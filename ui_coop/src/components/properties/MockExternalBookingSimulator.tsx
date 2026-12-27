@@ -3,6 +3,7 @@ import { FlaskConical, ExternalLink, Trash2 } from "@lucide/solid";
 import { getApiBaseUrl } from "~/lib/api-config";
 import { useAuth } from "~/lib/auth-context";
 import { formatUsDate } from "~/lib/date-format";
+import DateInput from "~/components/forms/DateInput";
 import { ActionLabel } from "~/components/ui/ActionLabel";
 import { createActionFeedback } from "~/lib/action-feedback";
 
@@ -231,26 +232,27 @@ export default function MockExternalBookingSimulator(
       </div>
 
       <div class="grid grid-cols-2 gap-2">
-        <label class="form-control">
+        <div class="form-control">
           <span class="label-text text-xs font-semibold mb-1">Check-In</span>
-          <input
-            type="date"
-            class="input input-bordered input-sm w-full"
+          <DateInput
+            size="sm"
+            ariaLabel="Simulated check-in date"
             value={checkIn()}
-            onInput={(e) => setCheckIn(e.currentTarget.value)}
+            onChange={setCheckIn}
             required
           />
-        </label>
-        <label class="form-control">
+        </div>
+        <div class="form-control">
           <span class="label-text text-xs font-semibold mb-1">Check-Out</span>
-          <input
-            type="date"
-            class="input input-bordered input-sm w-full"
+          <DateInput
+            size="sm"
+            align="right"
+            ariaLabel="Simulated check-out date"
             value={checkOut()}
-            onInput={(e) => setCheckOut(e.currentTarget.value)}
+            onChange={setCheckOut}
             required
           />
-        </label>
+        </div>
       </div>
 
       <label class="flex items-start gap-2 text-xs cursor-pointer">

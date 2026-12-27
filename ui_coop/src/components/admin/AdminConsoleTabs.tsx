@@ -6,12 +6,16 @@ import {
   FileText,
   Megaphone,
   Percent,
+  Receipt,
+  TrendingUp,
   Users,
   Wrench,
 } from "@lucide/solid";
 
 export type AdminConsoleTabKey =
   | "pricing"
+  | "finance"
+  | "tax"
   | "discounts"
   | "banners"
   | "policies"
@@ -37,6 +41,8 @@ export default function AdminConsoleTabs(props: AdminConsoleTabsProps) {
       badgeClass?: string;
     }> = [
       { key: "pricing", label: "Platform Pricing" },
+      { key: "finance", label: "Platform Finance" },
+      { key: "tax", label: "Tax & 1099" },
       { key: "discounts", label: "Discounts & Groups" },
       { key: "banners", label: "System Banners" },
       { key: "policies", label: "Cancellation Policies" },
@@ -68,6 +74,10 @@ export default function AdminConsoleTabs(props: AdminConsoleTabsProps) {
     switch (key) {
       case "pricing":
         return <DollarSign class="w-4 h-4 shrink-0" />;
+      case "finance":
+        return <TrendingUp class="w-4 h-4 shrink-0" />;
+      case "tax":
+        return <Receipt class="w-4 h-4 shrink-0" />;
       case "discounts":
         return <Percent class="w-4 h-4 shrink-0" />;
       case "banners":

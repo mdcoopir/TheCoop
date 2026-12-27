@@ -167,6 +167,9 @@ interface EditablePropertyPayload {
     vacationExperiences: string[];
     airbnbIcalUrl: string | null;
     vrboIcalUrl: string | null;
+    managementMode?: "VMP" | "OWNERREZ";
+    ownerrezPropertyId?: string | null;
+    ownerrezIcalUrl?: string | null;
     status: "DRAFT" | "ACTIVE" | "PAUSED" | "ARCHIVED";
   };
   photos: EditablePropertyPhoto[];
@@ -742,6 +745,8 @@ export default function EditPropertyPage() {
   const [selectedExperiences, setSelectedExperiences] = createSignal<string[]>([]);
   const [airbnbIcalUrl, setAirbnbIcalUrl] = createSignal("");
   const [vrboIcalUrl, setVrboIcalUrl] = createSignal("");
+  const [managementMode, setManagementMode] = createSignal<"VMP" | "OWNERREZ">("VMP");
+  const [ownerrezIcalUrl, setOwnerrezIcalUrl] = createSignal("");
 
   // Supporting catalogs & photos
   const [photos, setPhotos] = createSignal<EditablePropertyPhoto[]>([]);
@@ -896,6 +901,8 @@ export default function EditPropertyPage() {
           setSelectedExperiences(p.vacationExperiences ?? []);
           setAirbnbIcalUrl(p.airbnbIcalUrl ?? "");
           setVrboIcalUrl(p.vrboIcalUrl ?? "");
+          setManagementMode(p.managementMode === "OWNERREZ" ? "OWNERREZ" : "VMP");
+          setOwnerrezIcalUrl(p.ownerrezIcalUrl ?? "");
           setPhotos(data.photos ?? []);
           setPhotoSeasons(data.photoSeasons ?? []);
           setSaveStatus("saved");
@@ -1033,6 +1040,7 @@ export default function EditPropertyPage() {
     setUploadingPhoto(true);
     setPhotoFeedback(null);
     let uploadedCount = 0;
+    const rejectionErrors: string[] = [];
 
     try {
       const token = await getIdToken();
@@ -1073,7 +1081,11 @@ export default function EditPropertyPage() {
             isCover: nextOrder === 0,
           }),
         });
-        if (!attachRes.ok) continue;
+        if (!attachRes.ok) {
+          const errData = (await attachRes.json().catch(() => ({}))) as { error?: string };
+          if (errData.error) rejectionErrors.push(`${file.name}: ${errData.error}`);
+          continue;
+        }
         const attached = (await attachRes.json()) as { photo?: EditablePropertyPhoto };
         if (attached.photo) {
           setPhotos((prev) => [...prev, attached.photo!]);
@@ -1081,16 +1093,22 @@ export default function EditPropertyPage() {
         }
       }
 
-      if (uploadedCount > 0) {
+      if (uploadedCount > 0 && rejectionErrors.length === 0) {
         actionFb.markDone("uploadPhotos");
         setPhotoFeedback({
           type: "success",
           text: `Uploaded ${uploadedCount} photo${uploadedCount === 1 ? "" : "s"}.`,
         });
+      } else if (uploadedCount > 0 && rejectionErrors.length > 0) {
+        actionFb.markDone("uploadPhotos");
+        setPhotoFeedback({
+          type: "error",
+          text: `Uploaded ${uploadedCount} photo${uploadedCount === 1 ? "" : "s"}, but ${rejectionErrors.length} could not be posted: ${rejectionErrors[0]}`,
+        });
       } else {
         setPhotoFeedback({
           type: "error",
-          text: "Photo upload failed. Please try again.",
+          text: rejectionErrors[0] || "Photo upload failed. Please try again.",
         });
       }
     } catch {
@@ -1368,6 +1386,8 @@ export default function EditPropertyPage() {
           vacationExperiences: selectedExperiences(),
           airbnbIcalUrl: airbnbIcalUrl().trim() || null,
           vrboIcalUrl: vrboIcalUrl().trim() || null,
+          managementMode: managementMode(),
+          ownerrezIcalUrl: ownerrezIcalUrl().trim() || null,
         }),
       });
 
@@ -2523,6 +2543,75 @@ export default function EditPropertyPage() {
                     )}
                   </Show>
                 </label>
+              </section>
+
+              {/* Property Management Mode (VMP vs OwnerRez) */}
+              <section class="card bg-base-100 border border-base-300 shadow-sm p-6 space-y-3">
+                <div>
+                  <h2 class="font-bold text-base">Property Management Mode (VMP vs. OwnerRez)</h2>
+                  <p class="text-xs opacity-70 mt-0.5">
+                    Choose whether VMP built-in tools or OwnerRez manage this property&apos;s
+                    operations. Manage OAuth linking &amp; VMP iCal export in{" "}
+                    <a href="/dashboard?tab=integrations" class="link link-primary">
+                      Host Dashboard → PMS &amp; OwnerRez
+                    </a>
+                    .
+                  </p>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManagementMode("VMP");
+                      markDirty();
+                    }}
+                    class={`text-left rounded-box border p-3 transition cursor-pointer ${
+                      managementMode() === "VMP"
+                        ? "border-primary bg-primary/10 ring-1 ring-primary"
+                        : "border-base-300 hover:border-primary/40"
+                    }`}
+                  >
+                    <div class="font-semibold text-xs">VMP Built-In Management</div>
+                    <div class="text-[11px] opacity-75 mt-0.5">
+                      Use VMP calendar, AI pricing, and automated guest messages.
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManagementMode("OWNERREZ");
+                      markDirty();
+                    }}
+                    class={`text-left rounded-box border p-3 transition cursor-pointer ${
+                      managementMode() === "OWNERREZ"
+                        ? "border-secondary bg-secondary/10 ring-1 ring-secondary"
+                        : "border-base-300 hover:border-secondary/40"
+                    }`}
+                  >
+                    <div class="font-semibold text-xs">OwnerRez Property Management</div>
+                    <div class="text-[11px] opacity-75 mt-0.5">
+                      Guests book &amp; pay on VMP while OwnerRez handles PMS ops; VMP pauses
+                      conflicting auto-messages &amp; AI rate refreshes.
+                    </div>
+                  </button>
+                </div>
+                <Show when={managementMode() === "OWNERREZ"}>
+                  <label class="form-control">
+                    <span class="label-text text-xs font-semibold mb-1">
+                      OwnerRez iCal Import URL
+                    </span>
+                    <input
+                      type="text"
+                      placeholder="https://app.ownerrez.com/feeds/ical/..."
+                      class="input input-bordered input-sm w-full"
+                      value={ownerrezIcalUrl()}
+                      onInput={(e) => {
+                        setOwnerrezIcalUrl(e.currentTarget.value);
+                        markDirty();
+                      }}
+                    />
+                  </label>
+                </Show>
               </section>
 
               {/* 6. External Calendar Sync */}

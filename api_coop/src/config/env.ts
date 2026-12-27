@@ -51,6 +51,13 @@ const envSchema = z.object({
   TICKETMASTER_API_KEY: z.string().min(1).optional(),
   SEATGEEK_CLIENT_ID: z.string().min(1).optional(),
   SEATGEEK_CLIENT_SECRET: z.string().min(1).optional(),
+  // Optional OwnerRez OAuth 2.0 + Webhook credentials (2-way iCal mode works even when unset)
+  API_PUBLIC_URL: z.httpUrl().optional(),
+  OWNERREZ_CLIENT_ID: z.string().trim().min(1).optional(),
+  OWNERREZ_CLIENT_SECRET: z.string().trim().min(1).optional(),
+  OWNERREZ_WEBHOOK_SECRET: z.string().trim().min(1).optional(),
+  OWNERREZ_API_BASE_URL: z.httpUrl().default("https://api.ownerrez.com/v2"),
+  OWNERREZ_OAUTH_BASE_URL: z.httpUrl().default("https://app.ownerrez.com/oauth"),
   // Legal/antitrust safety gate: keep cross-host occupancy pooling OFF by default until counsel signs off.
   // Anonymized guest search demand and public/licensed external providers still run independently.
   ENABLE_CROSS_HOST_MARKET_PULSE: z

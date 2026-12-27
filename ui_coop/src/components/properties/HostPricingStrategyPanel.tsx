@@ -14,6 +14,7 @@ import {
 } from "@lucide/solid";
 import { getApiBaseUrl } from "~/lib/api-config";
 import { formatUsDate } from "~/lib/date-format";
+import DateInput from "~/components/forms/DateInput";
 import { ActionLabel } from "~/components/ui/ActionLabel";
 import { createActionFeedback } from "~/lib/action-feedback";
 import AnchoredHostPlusCallout from "~/components/membership/AnchoredHostPlusCallout";
@@ -1826,24 +1827,25 @@ export default function HostPricingStrategyPanel(props: HostPricingStrategyPanel
                       onInput={(e) => setOvLabel(e.currentTarget.value)}
                     />
                   </label>
-                  <label class="form-control">
+                  <div class="form-control">
                     <span class="label-text text-[11px] font-semibold mb-1">Start Date</span>
-                    <input
-                      type="date"
-                      class="input input-bordered input-xs bg-base-100"
+                    <DateInput
+                      size="xs"
+                      ariaLabel="Season start date"
                       value={ovStart()}
-                      onInput={(e) => setOvStart(e.currentTarget.value)}
+                      onChange={setOvStart}
                     />
-                  </label>
-                  <label class="form-control">
+                  </div>
+                  <div class="form-control">
                     <span class="label-text text-[11px] font-semibold mb-1">End Date</span>
-                    <input
-                      type="date"
-                      class="input input-bordered input-xs bg-base-100"
+                    <DateInput
+                      size="xs"
+                      align="right"
+                      ariaLabel="Season end date"
                       value={ovEnd()}
-                      onInput={(e) => setOvEnd(e.currentTarget.value)}
+                      onChange={setOvEnd}
                     />
-                  </label>
+                  </div>
                   <Show
                     when={ovPricingMode() === "FIXED"}
                     fallback={

@@ -105,6 +105,14 @@ import {
   validateImportListingUrl,
 } from "../services/listing-import.service.js";
 import { generateListingCopy } from "../services/listing-copy.service.js";
+import {
+  buildPg13RejectionPayload,
+  verifyTextFieldsPg13,
+} from "../services/content-moderation.service.js";
+import {
+  PROPERTY_MANAGEMENT_MODES,
+  validateOwnerRezIcalUrl,
+} from "../services/ownerrez.service.js";
 import { stripe } from "../lib/stripe.js";
 
 const router = Router();
@@ -321,6 +329,9 @@ const createPropertySchema = z
     vacationExperiences: propertyExperiencesSchema.default([]),
     airbnbIcalUrl: z.string().max(2000).nullable().optional(),
     vrboIcalUrl: z.string().max(2000).nullable().optional(),
+    managementMode: z.enum(PROPERTY_MANAGEMENT_MODES).optional(),
+    ownerrezPropertyId: z.string().trim().max(64).nullable().optional(),
+    ownerrezIcalUrl: z.string().max(2000).nullable().optional(),
   })
   .refine(
     (d) =>
@@ -946,6 +957,11 @@ router.get(
           vacationExperiences: properties.vacationExperiences,
           airbnbIcalUrl: properties.airbnbIcalUrl,
           vrboIcalUrl: properties.vrboIcalUrl,
+          managementMode: properties.managementMode,
+          ownerrezPropertyId: properties.ownerrezPropertyId,
+          ownerrezIcalUrl: properties.ownerrezIcalUrl,
+          ownerrezSyncedAt: properties.ownerrezSyncedAt,
+          ownerrezSyncError: properties.ownerrezSyncError,
           icalExportToken: properties.icalExportToken,
           externalCalendarSyncedAt: properties.externalCalendarSyncedAt,
           status: properties.status,
@@ -1434,7 +1450,9 @@ router.get(
           vacationExperiences: properties.vacationExperiences,
           airbnbIcalUrl: properties.airbnbIcalUrl,
           vrboIcalUrl: properties.vrboIcalUrl,
-          hasExternalCalendarSync: sql<boolean>`(${properties.airbnbIcalUrl} IS NOT NULL OR ${properties.vrboIcalUrl} IS NOT NULL)`,
+          ownerrezIcalUrl: properties.ownerrezIcalUrl,
+          managementMode: properties.managementMode,
+          hasExternalCalendarSync: sql<boolean>`(${properties.airbnbIcalUrl} IS NOT NULL OR ${properties.vrboIcalUrl} IS NOT NULL OR ${properties.ownerrezIcalUrl} IS NOT NULL)`,
           externalCalendarSyncedAt: properties.externalCalendarSyncedAt,
           status: properties.status,
         })
@@ -1473,6 +1491,7 @@ router.get(
       const calendarSyncStale = isExternalCalendarStale({
         airbnbIcalUrl: property.airbnbIcalUrl,
         vrboIcalUrl: property.vrboIcalUrl,
+        ownerrezIcalUrl: property.ownerrezIcalUrl,
         externalCalendarSyncedAt: property.externalCalendarSyncedAt,
       });
 
@@ -1583,6 +1602,7 @@ router.get(
       const {
         airbnbIcalUrl: _airbnbIcalUrl,
         vrboIcalUrl: _vrboIcalUrl,
+        ownerrezIcalUrl: _ownerrezIcalUrl,
         ...publicProperty
       } = property;
 
@@ -1682,6 +1702,32 @@ router.post(
 
       const body = req.body as z.infer<typeof createPropertySchema>;
 
+      const contentCheck = await verifyTextFieldsPg13(
+        [
+          { label: "Listing Title", value: body.title },
+          { label: "Listing Description", value: body.description },
+          {
+            label: "Amenities",
+            value: Array.isArray(body.amenities) ? body.amenities.join(", ") : null,
+          },
+          {
+            label: "Room Labels",
+            value: Array.isArray(body.bedConfigurations)
+              ? body.bedConfigurations
+                  .map((item) => item.roomLabel)
+                  .filter(Boolean)
+                  .join(", ")
+              : null,
+          },
+        ],
+        { context: "property listing" }
+      );
+      if (!contentCheck.allowed) {
+        return res
+          .status(422)
+          .json(buildPg13RejectionPayload("property listing", contentCheck));
+      }
+
       const airbnbCheck = validateExternalIcalUrl(body.airbnbIcalUrl, "AIRBNB");
       if (!airbnbCheck.valid) {
         return res.status(400).json({ error: airbnbCheck.error });
@@ -1689,6 +1735,13 @@ router.post(
       const vrboCheck = validateExternalIcalUrl(body.vrboIcalUrl, "VRBO");
       if (!vrboCheck.valid) {
         return res.status(400).json({ error: vrboCheck.error });
+      }
+      const ownerrezCheck = validateOwnerRezIcalUrl(
+        body.ownerrezIcalUrl,
+        isMockCalendarSimulatorEnabled()
+      );
+      if (!ownerrezCheck.valid) {
+        return res.status(400).json({ error: ownerrezCheck.error });
       }
 
       const hostDefault = resolveHostDefaultPricingStrategy(user.defaultPricingStrategy);
@@ -1821,6 +1874,9 @@ router.post(
           vacationExperiences: body.vacationExperiences,
           airbnbIcalUrl: airbnbCheck.normalized,
           vrboIcalUrl: vrboCheck.normalized,
+          managementMode: body.managementMode ?? user.defaultManagementMode ?? "VMP",
+          ownerrezPropertyId: body.ownerrezPropertyId ?? null,
+          ownerrezIcalUrl: ownerrezCheck.normalized,
           icalExportToken: generateIcalExportToken(),
           status: "DRAFT",
         })
@@ -1928,6 +1984,11 @@ router.get(
           vacationExperiences: properties.vacationExperiences,
           airbnbIcalUrl: properties.airbnbIcalUrl,
           vrboIcalUrl: properties.vrboIcalUrl,
+          managementMode: properties.managementMode,
+          ownerrezPropertyId: properties.ownerrezPropertyId,
+          ownerrezIcalUrl: properties.ownerrezIcalUrl,
+          ownerrezSyncedAt: properties.ownerrezSyncedAt,
+          ownerrezSyncError: properties.ownerrezSyncError,
           status: properties.status,
         })
         .from(properties)
@@ -1983,6 +2044,32 @@ router.put(
       const { id } = req.params as z.infer<typeof propertyIdParamSchema>;
       const body = req.body as z.infer<typeof createPropertySchema>;
 
+      const contentCheck = await verifyTextFieldsPg13(
+        [
+          { label: "Listing Title", value: body.title },
+          { label: "Listing Description", value: body.description },
+          {
+            label: "Amenities",
+            value: Array.isArray(body.amenities) ? body.amenities.join(", ") : null,
+          },
+          {
+            label: "Room Labels",
+            value: Array.isArray(body.bedConfigurations)
+              ? body.bedConfigurations
+                  .map((item) => item.roomLabel)
+                  .filter(Boolean)
+                  .join(", ")
+              : null,
+          },
+        ],
+        { context: "property listing" }
+      );
+      if (!contentCheck.allowed) {
+        return res
+          .status(422)
+          .json(buildPg13RejectionPayload("property listing", contentCheck));
+      }
+
       const airbnbCheck = validateExternalIcalUrl(body.airbnbIcalUrl, "AIRBNB");
       if (!airbnbCheck.valid) {
         return res.status(400).json({ error: airbnbCheck.error });
@@ -1990,6 +2077,13 @@ router.put(
       const vrboCheck = validateExternalIcalUrl(body.vrboIcalUrl, "VRBO");
       if (!vrboCheck.valid) {
         return res.status(400).json({ error: vrboCheck.error });
+      }
+      const ownerrezCheck = validateOwnerRezIcalUrl(
+        body.ownerrezIcalUrl,
+        isMockCalendarSimulatorEnabled()
+      );
+      if (!ownerrezCheck.valid) {
+        return res.status(400).json({ error: ownerrezCheck.error });
       }
 
       const [existing] = await db
@@ -2128,6 +2222,13 @@ router.put(
           vacationExperiences: body.vacationExperiences,
           airbnbIcalUrl: airbnbCheck.normalized,
           vrboIcalUrl: vrboCheck.normalized,
+          ...(body.managementMode !== undefined ? { managementMode: body.managementMode } : {}),
+          ...(body.ownerrezPropertyId !== undefined
+            ? { ownerrezPropertyId: body.ownerrezPropertyId || null }
+            : {}),
+          ...(body.ownerrezIcalUrl !== undefined
+            ? { ownerrezIcalUrl: ownerrezCheck.normalized }
+            : {}),
           updatedAt: new Date(),
         })
         .where(and(eq(properties.id, id), eq(properties.hostId, user.id)))
@@ -2427,6 +2528,11 @@ router.patch(
           id: properties.id,
           airbnbIcalUrl: properties.airbnbIcalUrl,
           vrboIcalUrl: properties.vrboIcalUrl,
+          managementMode: properties.managementMode,
+          ownerrezPropertyId: properties.ownerrezPropertyId,
+          ownerrezIcalUrl: properties.ownerrezIcalUrl,
+          ownerrezSyncedAt: properties.ownerrezSyncedAt,
+          ownerrezSyncError: properties.ownerrezSyncError,
           icalExportToken: properties.icalExportToken,
         })
         .from(properties)
@@ -2466,6 +2572,11 @@ router.patch(
           id: properties.id,
           airbnbIcalUrl: properties.airbnbIcalUrl,
           vrboIcalUrl: properties.vrboIcalUrl,
+          managementMode: properties.managementMode,
+          ownerrezPropertyId: properties.ownerrezPropertyId,
+          ownerrezIcalUrl: properties.ownerrezIcalUrl,
+          ownerrezSyncedAt: properties.ownerrezSyncedAt,
+          ownerrezSyncError: properties.ownerrezSyncError,
           icalExportToken: properties.icalExportToken,
         });
 
@@ -2759,6 +2870,11 @@ router.get(
           aiPricingProfile: properties.aiPricingProfile,
           airbnbIcalUrl: properties.airbnbIcalUrl,
           vrboIcalUrl: properties.vrboIcalUrl,
+          managementMode: properties.managementMode,
+          ownerrezPropertyId: properties.ownerrezPropertyId,
+          ownerrezIcalUrl: properties.ownerrezIcalUrl,
+          ownerrezSyncedAt: properties.ownerrezSyncedAt,
+          ownerrezSyncError: properties.ownerrezSyncError,
           icalExportToken: properties.icalExportToken,
           externalCalendarSyncedAt: properties.externalCalendarSyncedAt,
         })

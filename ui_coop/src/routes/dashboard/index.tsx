@@ -1,5 +1,6 @@
 import { getApiBaseUrl } from "~/lib/api-config";
 import { formatUsDate } from "~/lib/date-format";
+import DateInput from "~/components/forms/DateInput";
 import { ActionLabel } from "~/components/ui/ActionLabel";
 import { createActionFeedback } from "~/lib/action-feedback";
 import { For, Show, createEffect, createSignal } from "solid-js";
@@ -35,6 +36,7 @@ import HostChangeRequestsCard, {
 } from "~/components/dashboard/HostChangeRequestsCard";
 import HostFinancialsPanel from "~/components/dashboard/HostFinancialsPanel";
 import SelfServeAdsPanel from "~/components/dashboard/SelfServeAdsPanel";
+import OwnerRezIntegrationPanel from "~/components/dashboard/OwnerRezIntegrationPanel";
 import { MessagesPanel } from "~/routes/messages/index";
 import { useAuth } from "~/lib/auth-context";
 import {
@@ -112,6 +114,7 @@ function resolveInitialTab(
     raw === "financials" ||
     raw === "messages" ||
     raw === "ads" ||
+    raw === "integrations" ||
     raw === "overview"
   ) {
     return raw;
@@ -139,7 +142,9 @@ export function HostDashboardView(props: { initialTab?: HostDashboardTabKey }) {
               ? "/dashboard/ads"
               : tab === "messages"
                 ? "/dashboard?tab=messages"
-                : "/dashboard";
+                : tab === "integrations"
+                  ? "/dashboard?tab=integrations"
+                  : "/dashboard";
       if (window.location.pathname + window.location.search !== nextUrl) {
         window.history.replaceState(null, "", nextUrl);
       }
@@ -156,6 +161,8 @@ export function HostDashboardView(props: { initialTab?: HostDashboardTabKey }) {
         return "Inbox & Auto-Messages | Host Dashboard | Vacation Marketplace";
       case "ads":
         return "Ad Manager | Host Dashboard | Vacation Marketplace";
+      case "integrations":
+        return "PMS & OwnerRez | Host Dashboard | Vacation Marketplace";
       default:
         return "Host Dashboard | Vacation Marketplace";
     }
@@ -885,7 +892,11 @@ export function HostDashboardView(props: { initialTab?: HostDashboardTabKey }) {
       );
 
       if (!attachRes.ok) {
-        setFeedback({ type: "error", text: "Photo uploaded, but failed to attach to listing." });
+        const attachErr = (await attachRes.json().catch(() => ({}))) as { error?: string };
+        setFeedback({
+          type: "error",
+          text: attachErr.error || "Photo uploaded, but failed to attach to listing.",
+        });
         return;
       }
 
@@ -1717,27 +1728,28 @@ export function HostDashboardView(props: { initialTab?: HostDashboardTabKey }) {
             </label>
 
             <div class="grid grid-cols-2 gap-2">
-              <label class="form-control">
+              <div class="form-control">
                 <span class="label-text text-xs font-semibold mb-1">Start Date</span>
-                <input
-                  type="date"
-                  class="input input-bordered input-sm w-full"
+                <DateInput
+                  size="sm"
+                  ariaLabel="Block start date"
                   value={blockStart()}
-                  onInput={(e) => setBlockStart(e.currentTarget.value)}
+                  onChange={setBlockStart}
                   required
                 />
-              </label>
+              </div>
 
-              <label class="form-control">
+              <div class="form-control">
                 <span class="label-text text-xs font-semibold mb-1">End Date (Checkout)</span>
-                <input
-                  type="date"
-                  class="input input-bordered input-sm w-full"
+                <DateInput
+                  size="sm"
+                  align="right"
+                  ariaLabel="Block end date"
                   value={blockEnd()}
-                  onInput={(e) => setBlockEnd(e.currentTarget.value)}
+                  onChange={setBlockEnd}
                   required
                 />
-              </label>
+              </div>
             </div>
 
             <label class="form-control">
@@ -1813,6 +1825,11 @@ export function HostDashboardView(props: { initialTab?: HostDashboardTabKey }) {
       {/* Tab 4: Ad Manager */}
       <Show when={activeTab() === "ads"}>
         <SelfServeAdsPanel />
+      </Show>
+
+      {/* Tab 5: PMS & OwnerRez */}
+      <Show when={activeTab() === "integrations"}>
+        <OwnerRezIntegrationPanel />
       </Show>
     </main>
   );

@@ -5,6 +5,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { users } from "../db/schema.js";
 import { env } from "../config/env.js";
+import { sanitizeCommunicationPreferences } from "../services/communication-preferences.js";
 
 if (!getApps().length) {
   initializeApp({
@@ -83,6 +84,18 @@ function mapRawUserRow(row: Record<string, unknown>): typeof users.$inferSelect 
       typeof row.sms_notifications_enabled === "boolean"
         ? row.sms_notifications_enabled
         : true,
+    communicationPreferences: Array.isArray(row.communication_preferences)
+      ? sanitizeCommunicationPreferences(row.communication_preferences as string[])
+      : null,
+    communicationPreferenceNote:
+      (row.communication_preference_note as string | null | undefined) ?? null,
+    defaultManagementMode:
+      row.default_management_mode === "OWNERREZ" ? "OWNERREZ" : "VMP",
+    ownerrezUserId: (row.ownerrez_user_id as string | null | undefined) ?? null,
+    ownerrezAccessToken: (row.ownerrez_access_token as string | null | undefined) ?? null,
+    ownerrezRefreshToken: (row.ownerrez_refresh_token as string | null | undefined) ?? null,
+    ownerrezTokenExpiresAt: toNullableDate(row.ownerrez_token_expires_at),
+    ownerrezConnectedAt: toNullableDate(row.ownerrez_connected_at),
     createdAt: toNullableDate(row.created_at) ?? new Date(),
     updatedAt: toNullableDate(row.updated_at) ?? new Date(),
   };

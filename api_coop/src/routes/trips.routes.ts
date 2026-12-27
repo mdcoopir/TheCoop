@@ -35,6 +35,11 @@ import { confirmBookingPayment } from "../services/bookings.service.js";
 import { extractPayPalCaptureId, refundPayPalCapture } from "../services/paypal.service.js";
 import { evaluateUserMemberships } from "../services/memberships.service.js";
 import { assistTripJournal } from "../services/journal-ai.service.js";
+import {
+  buildPg13RejectionPayload,
+  verifyTextFieldsPg13,
+  verifyTextPg13,
+} from "../services/content-moderation.service.js";
 
 const router = Router();
 
@@ -525,6 +530,17 @@ router.post(
       const { id: bookingId } = req.params as z.infer<typeof tripIdParamSchema>;
       const body = req.body as z.infer<typeof reservationChangeSchema>;
 
+      if (body.guestNote && body.guestNote.trim().length > 0) {
+        const noteCheck = await verifyTextPg13(body.guestNote, {
+          context: "reservation change note",
+        });
+        if (!noteCheck.allowed) {
+          return res
+            .status(422)
+            .json(buildPg13RejectionPayload("reservation change request", noteCheck));
+        }
+      }
+
       const changeRequest = await createBookingChangeRequest({
         bookingId,
         guestId: user.id,
@@ -743,6 +759,15 @@ router.post(
         });
       }
 
+      if (comment && comment.trim().length > 0) {
+        const reviewCheck = await verifyTextPg13(comment, { context: "guest review" });
+        if (!reviewCheck.allowed) {
+          return res
+            .status(422)
+            .json(buildPg13RejectionPayload("review", reviewCheck));
+        }
+      }
+
       const [created] = await db
         .insert(reviews)
         .values({
@@ -796,6 +821,19 @@ router.put(
         return res.status(400).json({
           error: "Trip journals are available for reserved, current, and past stays.",
         });
+      }
+
+      const journalCheck = await verifyTextFieldsPg13(
+        [
+          { label: "Journal Title", value: body.title },
+          { label: "Journal Content", value: body.contentHtml },
+        ],
+        { context: "trip journal" }
+      );
+      if (!journalCheck.allowed) {
+        return res
+          .status(422)
+          .json(buildPg13RejectionPayload("trip journal", journalCheck));
       }
 
       const [existingJournal] = await db

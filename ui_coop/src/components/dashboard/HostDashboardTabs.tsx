@@ -1,7 +1,13 @@
 import { Show } from "solid-js";
-import { Building2, BarChart3, CalendarDays, MessageSquare, Megaphone } from "@lucide/solid";
+import { Building2, BarChart3, CalendarDays, MessageSquare, Megaphone, Plug } from "@lucide/solid";
 
-export type HostDashboardTabKey = "overview" | "calendar" | "financials" | "messages" | "ads";
+export type HostDashboardTabKey =
+  | "overview"
+  | "calendar"
+  | "financials"
+  | "messages"
+  | "ads"
+  | "integrations";
 
 interface HostDashboardTabsProps {
   active: HostDashboardTabKey;
@@ -20,6 +26,7 @@ export default function HostDashboardTabs(props: HostDashboardTabsProps) {
     { key: "financials", label: "Earnings & Taxes", icon: "financials" },
     { key: "messages", label: "Inbox & Auto-Messages", icon: "messages" },
     { key: "ads", label: "Ad Manager", icon: "ads" },
+    { key: "integrations", label: "PMS & OwnerRez", icon: "integrations" },
   ];
 
   const renderIcon = (icon: HostDashboardTabKey) => {
@@ -34,6 +41,8 @@ export default function HostDashboardTabs(props: HostDashboardTabsProps) {
         return <MessageSquare class="w-4 h-4 shrink-0" />;
       case "ads":
         return <Megaphone class="w-4 h-4 shrink-0" />;
+      case "integrations":
+        return <Plug class="w-4 h-4 shrink-0" />;
     }
   };
 
@@ -41,7 +50,7 @@ export default function HostDashboardTabs(props: HostDashboardTabsProps) {
     <nav aria-label="Host Dashboard Sections">
       <div
         role="tablist"
-        class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2"
+        class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2"
       >
         {tabs.map((tab) => {
           const isActive = () => props.active === tab.key;

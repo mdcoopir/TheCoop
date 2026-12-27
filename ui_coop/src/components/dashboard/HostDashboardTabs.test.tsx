@@ -28,7 +28,7 @@ describe("HostDashboardTabs", () => {
     const tablist = screen.getByRole("tablist");
     expect(tablist.className).toContain("grid-cols-2");
     expect(tablist.className).toContain("sm:grid-cols-3");
-    expect(tablist.className).toContain("lg:grid-cols-5");
+    expect(tablist.className).toContain("lg:grid-cols-6");
 
     expect(
       screen.getByRole("tab", { name: /Overview & Listings/i }).getAttribute("aria-selected")
@@ -37,6 +37,7 @@ describe("HostDashboardTabs", () => {
     expect(screen.getByRole("tab", { name: /Earnings & Taxes/i })).toBeTruthy();
     expect(screen.getByRole("tab", { name: /Inbox & Auto-Messages/i })).toBeTruthy();
     expect(screen.getByRole("tab", { name: /Ad Manager/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /PMS & OwnerRez/i })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("tab", { name: /Calendar/i }));
     flush();

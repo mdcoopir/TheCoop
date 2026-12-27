@@ -5,14 +5,27 @@ import { db } from "../db/index.js";
 import {
   adCampaigns,
   aiKnowledgeDocs,
+  bookings,
   cancellationPolicySettings,
   platformPricing,
+  properties,
+  propertyTaxRules,
   systemMessages,
   userFeeDiscounts,
   userGroupMembers,
   userGroups,
   users,
 } from "../db/schema.js";
+import {
+  buildAdmin1099Csv,
+  buildAdminFinanceCsv,
+  buildAdminFinanceSummary,
+  buildAdminMonthlyFinanceCsv,
+  buildAdminTaxJurisdictionCsv,
+  buildAdminTaxSummary,
+  buildAdminTreasuryCsv,
+  type AdminFinanceBookingInput,
+} from "../services/admin-finance.service.js";
 import { normalizeDiscountEmail } from "../services/user-pricing.service.js";
 import {
   evaluateOverlapWarningForCandidate,
@@ -1083,6 +1096,365 @@ router.patch(
       );
 
       return res.status(200).json({ user: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// ===========================================================================
+// 11. PLATFORM FINANCE & TAX / 1099-K REPORTING
+// ===========================================================================
+const adminFinanceRangeQuerySchema = z.object({
+  startDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  endDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  report: z
+    .enum(["finance", "finance_monthly", "treasury", "tax", "1099"])
+    .optional(),
+});
+
+function resolveAdminDateRange(query: {
+  startDate?: string | undefined;
+  endDate?: string | undefined;
+}): {
+  startDate: string;
+  endDate: string;
+} {
+  const now = new Date();
+  const year = now.getUTCFullYear();
+  const defaultStart = `${year}-01-01`;
+  const defaultEnd = `${year}-12-31`;
+  const startDate = query.startDate ?? defaultStart;
+  const endDate = query.endDate ?? defaultEnd;
+  return startDate <= endDate
+    ? { startDate, endDate }
+    : { startDate: endDate, endDate: startDate };
+}
+
+async function loadAdminFinanceInputs(startDate: string, endDate: string) {
+  const [bookingRows, adRows, pricingRows, userRows, propertyRows, taxRuleRows] =
+    await Promise.all([
+      db
+        .select({
+          id: bookings.id,
+          propertyId: bookings.propertyId,
+          propertyTitle: properties.title,
+          propertyCity: properties.city,
+          propertyState: properties.stateProvince,
+          hostId: properties.hostId,
+          guestId: bookings.guestId,
+          checkIn: sql<string>`lower(${bookings.stayDates})::text`,
+          checkOut: sql<string>`upper(${bookings.stayDates})::text`,
+          status: bookings.status,
+          payoutStatus: bookings.payoutStatus,
+          totalAmountCents: bookings.totalAmountCents,
+          serviceFeeCents: bookings.serviceFeeCents,
+          cleaningFeeSnapshotCents: bookings.cleaningFeeSnapshotCents,
+          taxTotalCents: bookings.taxTotalCents,
+          taxLineItemsSnapshot: bookings.taxLineItemsSnapshot,
+          cancellationPolicySnapshot: bookings.cancellationPolicySnapshot,
+          cancellationPolicyTermsSnapshot: bookings.cancellationPolicyTermsSnapshot,
+          createdAt: bookings.createdAt,
+          payoutAt: bookings.payoutAt,
+        })
+        .from(bookings)
+        .innerJoin(properties, eq(bookings.propertyId, properties.id)),
+      db
+        .select({
+          id: adCampaigns.id,
+          title: adCampaigns.title,
+          placement: adCampaigns.placement,
+          status: adCampaigns.status,
+          amountPaidCents: adCampaigns.amountPaidCents,
+          createdAt: adCampaigns.createdAt,
+        })
+        .from(adCampaigns),
+      db.select().from(platformPricing).limit(1),
+      db
+        .select({
+          id: users.id,
+          firstName: users.firstName,
+          lastName: users.lastName,
+          email: users.email,
+          stateProvince: users.stateProvince,
+          stripeConnectAccountId: users.stripeConnectAccountId,
+          tier: users.tier,
+          premiumExpiresAt: users.premiumExpiresAt,
+          guestPlusExpiresAt: users.guestPlusExpiresAt,
+          hostPlusExpiresAt: users.hostPlusExpiresAt,
+          adFreeExpiresAt: users.adFreeExpiresAt,
+        })
+        .from(users),
+      db
+        .select({
+          id: properties.id,
+          title: properties.title,
+          city: properties.city,
+          stateProvince: properties.stateProvince,
+          hostId: properties.hostId,
+          status: properties.status,
+          featuredUntil: properties.featuredUntil,
+        })
+        .from(properties),
+      db.select().from(propertyTaxRules),
+    ]);
+
+  const userMap = new Map(userRows.map((u) => [u.id, u]));
+  const propertyMap = new Map(propertyRows.map((p) => [p.id, p]));
+  const nowMs = Date.now();
+  const pricing = pricingRows[0];
+
+  let guestPlusCount = 0;
+  let hostPlusCount = 0;
+  let adFreeCount = 0;
+  for (const u of userRows) {
+    const m = evaluateUserMemberships({
+      tier: u.tier,
+      premiumExpiresAt: u.premiumExpiresAt,
+      guestPlusExpiresAt: u.guestPlusExpiresAt,
+      hostPlusExpiresAt: u.hostPlusExpiresAt,
+      adFreeExpiresAt: u.adFreeExpiresAt,
+    });
+    if (m.hasGuestPlus) guestPlusCount += 1;
+    if (m.hasHostPlus) hostPlusCount += 1;
+    if (m.hasAdFree) adFreeCount += 1;
+  }
+
+  const featuredPropertiesCount = propertyRows.filter(
+    (p) => p.featuredUntil && p.featuredUntil.getTime() > nowMs
+  ).length;
+
+  const estimatedMrrCents =
+    guestPlusCount * (pricing?.premiumMonthlyPriceCents ?? 999) +
+    hostPlusCount * (pricing?.hostPlusMonthlyPriceCents ?? 999) +
+    adFreeCount * (pricing?.adFreeMonthlyPriceCents ?? 299) +
+    featuredPropertiesCount * (pricing?.featuredPropertyMonthlyPriceCents ?? 1900);
+
+  const allMappedBookings: AdminFinanceBookingInput[] = bookingRows.map((b) => {
+    const host = userMap.get(b.hostId);
+    const guest = userMap.get(b.guestId);
+    return {
+      id: b.id,
+      propertyId: b.propertyId,
+      propertyTitle: b.propertyTitle,
+      propertyCity: b.propertyCity,
+      propertyState: b.propertyState,
+      hostId: b.hostId,
+      hostName: host ? `${host.firstName} ${host.lastName}`.trim() : "Host",
+      hostEmail: host?.email ?? "",
+      hostState: host?.stateProvince ?? null,
+      hostStripeConnectOnboarded: Boolean(host?.stripeConnectAccountId),
+      guestName: guest ? `${guest.firstName} ${guest.lastName.slice(0, 1)}.` : "Guest",
+      checkIn: b.checkIn,
+      checkOut: b.checkOut,
+      status: b.status,
+      payoutStatus: b.payoutStatus,
+      totalAmountCents: b.totalAmountCents,
+      serviceFeeCents: b.serviceFeeCents,
+      cleaningFeeSnapshotCents: b.cleaningFeeSnapshotCents,
+      taxTotalCents: b.taxTotalCents,
+      taxLineItemsSnapshot: Array.isArray(b.taxLineItemsSnapshot)
+        ? b.taxLineItemsSnapshot
+        : [],
+      cancellationPolicySnapshot: b.cancellationPolicySnapshot,
+      cancellationPolicyTermsSnapshot: b.cancellationPolicyTermsSnapshot,
+      createdAt: b.createdAt.toISOString(),
+      payoutAt: b.payoutAt ? b.payoutAt.toISOString() : null,
+    };
+  });
+
+  const rangeStartIso = `${startDate}T00:00:00.000Z`;
+  const rangeEndIso = `${endDate}T23:59:59.999Z`;
+  const mappedBookings = allMappedBookings.filter(
+    (b) => b.checkIn >= startDate && b.checkIn <= endDate
+  );
+  const allMappedAds = adRows.map((a) => ({
+    ...a,
+    createdAt: a.createdAt.toISOString(),
+  }));
+  const mappedAds = allMappedAds.filter(
+    (a) => a.createdAt >= rangeStartIso && a.createdAt <= rangeEndIso
+  );
+
+  const activeRulePropertyIds = new Set(
+    taxRuleRows.filter((r) => r.isActive).map((r) => r.propertyId)
+  );
+
+  const taxRulesAudit = taxRuleRows.map((r) => {
+    const prop = propertyMap.get(r.propertyId);
+    const host = prop ? userMap.get(prop.hostId) : undefined;
+    return {
+      id: r.id,
+      propertyId: r.propertyId,
+      propertyTitle: prop?.title ?? "Property",
+      propertyCity: prop?.city ?? "",
+      propertyState: prop?.stateProvince ?? "",
+      hostName: host ? `${host.firstName} ${host.lastName}`.trim() : "Host",
+      hostEmail: host?.email ?? "",
+      name: r.name,
+      taxType: r.taxType,
+      rateBasisPoints: r.rateBasisPoints,
+      flatAmountCents: r.flatAmountCents,
+      appliesToCleaningFee: r.appliesToCleaningFee,
+      isActive: r.isActive,
+    };
+  });
+
+  const propertiesWithoutTaxRules = propertyRows
+    .filter((p) => p.status === "ACTIVE" && !activeRulePropertyIds.has(p.id))
+    .map((p) => {
+      const host = userMap.get(p.hostId);
+      return {
+        propertyId: p.id,
+        propertyTitle: p.title,
+        propertyCity: p.city,
+        propertyState: p.stateProvince,
+        hostName: host ? `${host.firstName} ${host.lastName}`.trim() : "Host",
+        hostEmail: host?.email ?? "",
+      };
+    });
+
+  return {
+    bookings: mappedBookings,
+    allBookings: allMappedBookings,
+    ads: mappedAds,
+    allAds: allMappedAds,
+    subscriptions: {
+      guestPlusCount,
+      hostPlusCount,
+      adFreeCount,
+      featuredPropertiesCount,
+      estimatedMrrCents,
+    },
+    taxRulesAudit,
+    propertiesWithoutTaxRules,
+  };
+}
+
+router.get(
+  "/finance",
+  validate({ query: adminFinanceRangeQuerySchema }),
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const q = req.query as unknown as z.infer<typeof adminFinanceRangeQuerySchema>;
+      const { startDate, endDate } = resolveAdminDateRange(q);
+      const data = await loadAdminFinanceInputs(startDate, endDate);
+      const summary = buildAdminFinanceSummary({
+        startDate,
+        endDate,
+        bookings: data.bookings,
+        allBookings: data.allBookings,
+        ads: data.ads,
+        allAds: data.allAds,
+        subscriptions: data.subscriptions,
+      });
+      return res.status(200).json(summary);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  "/tax",
+  validate({ query: adminFinanceRangeQuerySchema }),
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const q = req.query as unknown as z.infer<typeof adminFinanceRangeQuerySchema>;
+      const { startDate, endDate } = resolveAdminDateRange(q);
+      const data = await loadAdminFinanceInputs(startDate, endDate);
+      const summary = buildAdminTaxSummary({
+        startDate,
+        endDate,
+        bookings: data.bookings,
+        taxRulesAudit: data.taxRulesAudit,
+        propertiesWithoutTaxRules: data.propertiesWithoutTaxRules,
+      });
+      return res.status(200).json(summary);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  "/finance/export.csv",
+  validate({ query: adminFinanceRangeQuerySchema }),
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const q = req.query as unknown as z.infer<typeof adminFinanceRangeQuerySchema>;
+      const { startDate, endDate } = resolveAdminDateRange(q);
+      const report = q.report ?? "finance";
+      const data = await loadAdminFinanceInputs(startDate, endDate);
+
+      let csv = "";
+      let filename = `platform-finance-${startDate}-to-${endDate}.csv`;
+      if (report === "tax") {
+        const tax = buildAdminTaxSummary({
+          startDate,
+          endDate,
+          bookings: data.bookings,
+          taxRulesAudit: data.taxRulesAudit,
+          propertiesWithoutTaxRules: data.propertiesWithoutTaxRules,
+        });
+        csv = buildAdminTaxJurisdictionCsv(tax);
+        filename = `platform-tax-remittance-${startDate}-to-${endDate}.csv`;
+      } else if (report === "1099") {
+        const tax = buildAdminTaxSummary({
+          startDate,
+          endDate,
+          bookings: data.bookings,
+          taxRulesAudit: data.taxRulesAudit,
+          propertiesWithoutTaxRules: data.propertiesWithoutTaxRules,
+        });
+        csv = buildAdmin1099Csv(tax);
+        filename = `host-1099k-summary-${startDate}-to-${endDate}.csv`;
+      } else if (report === "finance_monthly") {
+        const finance = buildAdminFinanceSummary({
+          startDate,
+          endDate,
+          bookings: data.bookings,
+          allBookings: data.allBookings,
+          ads: data.ads,
+          allAds: data.allAds,
+          subscriptions: data.subscriptions,
+        });
+        csv = buildAdminMonthlyFinanceCsv(finance);
+        filename = `platform-finance-monthly-${startDate}-to-${endDate}.csv`;
+      } else if (report === "treasury") {
+        const finance = buildAdminFinanceSummary({
+          startDate,
+          endDate,
+          bookings: data.bookings,
+          allBookings: data.allBookings,
+          ads: data.ads,
+          allAds: data.allAds,
+          subscriptions: data.subscriptions,
+        });
+        csv = buildAdminTreasuryCsv(finance);
+        filename = `platform-treasury-obligations-${startDate}-to-${endDate}.csv`;
+      } else {
+        const finance = buildAdminFinanceSummary({
+          startDate,
+          endDate,
+          bookings: data.bookings,
+          allBookings: data.allBookings,
+          ads: data.ads,
+          allAds: data.allAds,
+          subscriptions: data.subscriptions,
+        });
+        csv = buildAdminFinanceCsv(finance);
+      }
+
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      return res.status(200).send(csv);
     } catch (err) {
       next(err);
     }

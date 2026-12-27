@@ -4,7 +4,7 @@ import { env } from "../config/env.js";
 import { db } from "../db/index.js";
 import { properties, propertyCalendarBlocks } from "../db/schema.js";
 
-export type ExternalCalendarSource = "AIRBNB" | "VRBO";
+export type ExternalCalendarSource = "AIRBNB" | "VRBO" | "OWNERREZ";
 
 export interface ParsedIcalEventRange {
   startDate: string; // YYYY-MM-DD (inclusive)
@@ -47,6 +47,7 @@ const ALLOWED_ICAL_HOST_SUFFIXES = [
   "guesty.com",
   "hospitable.com",
   "ownerrez.com",
+  "orez.io",
   "hostaway.com",
   "uplisting.io",
 ] as const;
@@ -100,7 +101,11 @@ export function parseMockIcalDatesFromUrl(rawUrl: string | null | undefined): Ar
 }> {
   if (!rawUrl) return [];
   const trimmed = rawUrl.trim();
-  if (!trimmed.startsWith("mock://airbnb") && !trimmed.startsWith("mock://vrbo")) {
+  if (
+    !trimmed.startsWith("mock://airbnb") &&
+    !trimmed.startsWith("mock://vrbo") &&
+    !trimmed.startsWith("mock://ownerrez")
+  ) {
     return [];
   }
   const qIdx = trimmed.indexOf("?");
@@ -360,7 +365,8 @@ function buildMockIcalRanges(
   source: ExternalCalendarSource,
   normalizedUrl: string
 ): ParsedIcalEventRange[] {
-  const label = source === "AIRBNB" ? "Airbnb" : "Vrbo";
+  const label =
+    source === "AIRBNB" ? "Airbnb" : source === "VRBO" ? "Vrbo" : "OwnerRez";
   const customDates = parseMockIcalDatesFromUrl(normalizedUrl);
   const ranges: ParsedIcalEventRange[] = customDates.map((d) => ({
     startDate: d.startDate,
@@ -398,7 +404,8 @@ export async function fetchExternalIcalRanges(
 
   if (
     validation.normalized.startsWith("mock://airbnb") ||
-    validation.normalized.startsWith("mock://vrbo")
+    validation.normalized.startsWith("mock://vrbo") ||
+    validation.normalized.startsWith("mock://ownerrez")
   ) {
     return buildMockIcalRanges(source, validation.normalized);
   }
@@ -431,6 +438,10 @@ export async function fetchExternalIcalRanges(
   }
 
   return parseIcalBookedRanges(text);
+}
+
+export async function fetchAndParseIcalUrl(url: string): Promise<ParsedIcalEventRange[]> {
+  return fetchExternalIcalRanges(url, "OWNERREZ");
 }
 
 // ---------------------------------------------------------------------------
@@ -469,7 +480,8 @@ async function replaceSourceCalendarBlocks(
       )
     );
 
-  const label = source === "AIRBNB" ? "Airbnb" : "Vrbo";
+  const label =
+    source === "AIRBNB" ? "Airbnb" : source === "VRBO" ? "Vrbo" : "OwnerRez";
   let imported = 0;
 
   for (const r of merged) {
@@ -508,6 +520,7 @@ export async function syncPropertyExternalCalendars(
       id: properties.id,
       airbnbIcalUrl: properties.airbnbIcalUrl,
       vrboIcalUrl: properties.vrboIcalUrl,
+      ownerrezIcalUrl: properties.ownerrezIcalUrl,
     })
     .from(properties)
     .where(eq(properties.id, propertyId))
@@ -564,6 +577,17 @@ export async function syncPropertyExternalCalendars(
       );
   }
 
+  if (property.ownerrezIcalUrl) {
+    try {
+      const ranges = await fetchExternalIcalRanges(property.ownerrezIcalUrl, "OWNERREZ");
+      blocksImported += await replaceSourceCalendarBlocks(property.id, "OWNERREZ", ranges);
+    } catch (err: unknown) {
+      warnings.push(
+        `OwnerRez sync failed: ${err instanceof Error ? err.message : "unknown error"}`
+      );
+    }
+  }
+
   const syncedAt = new Date();
   await db
     .update(properties)
@@ -587,10 +611,11 @@ const inFlightCalendarRefreshes = new Map<string, Promise<boolean>>();
 export function isExternalCalendarStale(input: {
   airbnbIcalUrl: string | null | undefined;
   vrboIcalUrl: string | null | undefined;
+  ownerrezIcalUrl?: string | null | undefined;
   externalCalendarSyncedAt: Date | null | undefined;
   maxAgeMs?: number;
 }): boolean {
-  if (!input.airbnbIcalUrl && !input.vrboIcalUrl) {
+  if (!input.airbnbIcalUrl && !input.vrboIcalUrl && !input.ownerrezIcalUrl) {
     return false;
   }
   const maxAge = input.maxAgeMs ?? DEFAULT_CALENDAR_STALE_MS;
@@ -602,6 +627,7 @@ export async function syncPropertyExternalCalendarsIfStale(input: {
   propertyId: string;
   airbnbIcalUrl: string | null | undefined;
   vrboIcalUrl: string | null | undefined;
+  ownerrezIcalUrl?: string | null | undefined;
   externalCalendarSyncedAt: Date | null | undefined;
   maxAgeMs?: number;
 }): Promise<boolean> {
@@ -639,7 +665,11 @@ export async function syncAllExternalCalendars(): Promise<{
     .where(
       and(
         eq(properties.status, "ACTIVE"),
-        or(isNotNull(properties.airbnbIcalUrl), isNotNull(properties.vrboIcalUrl))
+        or(
+          isNotNull(properties.airbnbIcalUrl),
+          isNotNull(properties.vrboIcalUrl),
+          isNotNull(properties.ownerrezIcalUrl)
+        )
       )
     );
 
@@ -675,6 +705,7 @@ export async function verifyExternalAvailabilityBeforeBooking(input: {
   propertyId: string;
   airbnbIcalUrl: string | null | undefined;
   vrboIcalUrl: string | null | undefined;
+  ownerrezIcalUrl?: string | null | undefined;
   checkIn: string;
   checkOut: string;
 }): Promise<ExternalAvailabilityCheckResult> {
@@ -684,6 +715,9 @@ export async function verifyExternalAvailabilityBeforeBooking(input: {
   }
   if (input.vrboIcalUrl) {
     sources.push({ source: "VRBO", url: input.vrboIcalUrl });
+  }
+  if (input.ownerrezIcalUrl) {
+    sources.push({ source: "OWNERREZ", url: input.ownerrezIcalUrl });
   }
 
   if (sources.length === 0) {
@@ -724,7 +758,12 @@ export async function verifyExternalAvailabilityBeforeBooking(input: {
         ).catch(() => {});
       }
 
-      const providerLabel = outcome.source === "AIRBNB" ? "Airbnb" : "Vrbo";
+      const providerLabel =
+        outcome.source === "AIRBNB"
+          ? "Airbnb"
+          : outcome.source === "VRBO"
+            ? "Vrbo"
+            : "OwnerRez";
       throw Object.assign(
         new Error(
           `Those dates are no longer available — they are already booked on ${providerLabel} (${outcome.overlapping.startDate} to ${outcome.overlapping.endDate}).`

@@ -19,6 +19,13 @@ import {
 import { validate } from "../middleware/validate.js";
 import { validateSafePhotoImportUrl } from "../services/listing-import.service.js";
 import { isValidMonthDay } from "../services/seasonal-photos.service.js";
+import {
+  buildPg13RejectionPayload,
+  deleteRejectedGcsObjectBestEffort,
+  verifyImageBufferPg13,
+  verifyImageUrlPg13,
+  verifyTextPg13,
+} from "../services/content-moderation.service.js";
 
 const router = Router();
 
@@ -53,6 +60,11 @@ const attachPropertyPhotoSchema = z.object({
   caption: z.string().max(255).optional(),
   displayOrder: z.number().int().min(0).max(100).default(0),
   isCover: z.boolean().default(false),
+});
+
+const verifyUploadedImageSchema = z.object({
+  imageUrl: z.string().url(),
+  context: z.string().trim().min(2).max(60).optional(),
 });
 
 const deletePhotoParamsSchema = z.object({
@@ -198,6 +210,18 @@ router.post(
 
       if (!owned) {
         return res.status(404).json({ error: "Property not found or unauthorized" });
+      }
+
+      const photoCheck = await verifyImageUrlPg13({
+        imageUrl: body.storageUrl,
+        context: "property photo",
+        caption: body.caption ?? null,
+      });
+      if (!photoCheck.allowed) {
+        await deleteRejectedGcsObjectBestEffort(body.storageUrl);
+        return res
+          .status(422)
+          .json(buildPg13RejectionPayload("property photo", photoCheck));
       }
 
       const createdPhoto = await db.transaction(async (tx) => {
@@ -455,6 +479,18 @@ router.post(
       const objectPath = `properties/${owned.id}/${randomUUID()}.${ext}`;
       const buffer = Buffer.from(arrayBuffer);
 
+      const photoCheck = await verifyImageBufferPg13({
+        buffer,
+        mimeType: rawContentType,
+        context: "property photo",
+        caption: defaultCaption,
+      });
+      if (!photoCheck.allowed) {
+        return res
+          .status(422)
+          .json(buildPg13RejectionPayload("property photo", photoCheck));
+      }
+
       await mediaBucket.file(objectPath).save(buffer, {
         contentType: rawContentType,
         resumable: false,
@@ -615,6 +651,15 @@ router.post(
         return res.status(404).json({ error: "Property not found or unauthorized" });
       }
 
+      const seasonNameCheck = await verifyTextPg13(body.name, {
+        context: "photo season name",
+      });
+      if (!seasonNameCheck.allowed) {
+        return res
+          .status(422)
+          .json(buildPg13RejectionPayload("photo season name", seasonNameCheck));
+      }
+
       const existingSeasons = await db
         .select({ id: propertyPhotoSeasons.id })
         .from(propertyPhotoSeasons)
@@ -683,6 +728,15 @@ router.put(
 
       if (!owned || (owned.hostId !== user.id && user.role !== "ADMIN")) {
         return res.status(404).json({ error: "Property not found or unauthorized" });
+      }
+
+      const seasonNameCheck = await verifyTextPg13(body.name, {
+        context: "photo season name",
+      });
+      if (!seasonNameCheck.allowed) {
+        return res
+          .status(422)
+          .json(buildPg13RejectionPayload("photo season name", seasonNameCheck));
       }
 
       const propertyPhotoRows = await db
@@ -767,6 +821,41 @@ router.delete(
       }
 
       return res.status(200).json({ deletedId: deleted.id });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// ===========================================================================
+// 7. STANDALONE AI PG-13 IMAGE VERIFICATION (e.g., Ad Banner Pre-Check)
+// ===========================================================================
+router.post(
+  "/verify-image",
+  requireAuth,
+  requireVerifiedIdentity,
+  validate({ body: verifyUploadedImageSchema }),
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const user = req.currentUser;
+      if (!user) return res.status(401).json({ error: "User profile not found" });
+
+      const { imageUrl, context } = req.body as z.infer<typeof verifyUploadedImageSchema>;
+      const label = context || "uploaded image";
+
+      const check = await verifyImageUrlPg13({
+        imageUrl,
+        context: label,
+      });
+      if (!check.allowed) {
+        await deleteRejectedGcsObjectBestEffort(imageUrl);
+        return res.status(422).json(buildPg13RejectionPayload(label, check));
+      }
+
+      return res.status(200).json({
+        allowed: true,
+        rating: check.rating,
+      });
     } catch (err) {
       next(err);
     }

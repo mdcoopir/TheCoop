@@ -5,30 +5,13 @@ import {
   ChevronRight,
   X,
 } from "@lucide/solid";
-import { formatUsDate } from "~/lib/date-format";
-
-function toIsoDate(year: number, monthZeroIndexed: number, day: number): string {
-  const m = String(monthZeroIndexed + 1).padStart(2, "0");
-  const d = String(day).padStart(2, "0");
-  return `${year}-${m}-${d}`;
-}
-
-function getTodayParts(): { year: number; month: number; day: number; iso: string } {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const day = now.getDate();
-  return { year, month, day, iso: toIsoDate(year, month, day) };
-}
-
-function parseIsoYearMonth(iso: string): { year: number; month: number } | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
-  if (!match) return null;
-  const year = Number(match[1]);
-  const month = Number(match[2]) - 1;
-  if (month < 0 || month > 11) return null;
-  return { year, month };
-}
+import {
+  formatUsDate,
+  getTodayParts,
+  parseIsoYearMonth,
+  parseUserDateInput,
+  toIsoDate,
+} from "~/lib/date-format";
 
 function countNights(checkIn: string, checkOut: string): number {
   const startMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(checkIn);
@@ -77,7 +60,20 @@ export default function DateRangePickerPopover(props: DateRangePickerPopoverProp
   const [viewYear, setViewYear] = createSignal(today.year);
   const [viewMonth, setViewMonth] = createSignal(today.month);
   const [hoveredIso, setHoveredIso] = createSignal<string | null>(null);
+  const [checkInDraft, setCheckInDraft] = createSignal<string | null>(null);
+  const [checkOutDraft, setCheckOutDraft] = createSignal<string | null>(null);
+  const [inputError, setInputError] = createSignal<string | null>(null);
+
   let containerEl: HTMLDivElement | undefined;
+  let checkInInputEl: HTMLInputElement | undefined;
+  let checkOutInputEl: HTMLInputElement | undefined;
+
+  const displayedCheckIn = createMemo(
+    () => checkInDraft() ?? (props.checkIn ? formatUsDate(props.checkIn) : "")
+  );
+  const displayedCheckOut = createMemo(
+    () => checkOutDraft() ?? (props.checkOut ? formatUsDate(props.checkOut) : "")
+  );
 
   const nights = createMemo(() =>
     props.checkIn && props.checkOut ? countNights(props.checkIn, props.checkOut) : 0
@@ -133,8 +129,8 @@ export default function DateRangePickerPopover(props: DateRangePickerPopoverProp
       : `${firstShort} ${first.year} – ${secondShort} ${second.year}`;
   });
 
-  const openPopover = () => {
-    const parsed = props.checkIn ? parseIsoYearMonth(props.checkIn) : null;
+  const jumpCalendarToIso = (iso: string) => {
+    const parsed = parseIsoYearMonth(iso);
     if (
       parsed &&
       (parsed.year > today.year ||
@@ -142,6 +138,16 @@ export default function DateRangePickerPopover(props: DateRangePickerPopoverProp
     ) {
       setViewYear(parsed.year);
       setViewMonth(parsed.month);
+    } else {
+      setViewYear(today.year);
+      setViewMonth(today.month);
+    }
+  };
+
+  const openPopover = (anchorIso?: string) => {
+    const targetIso = anchorIso || props.checkIn || props.checkOut;
+    if (targetIso) {
+      jumpCalendarToIso(targetIso);
     } else {
       setViewYear(today.year);
       setViewMonth(today.month);
@@ -176,11 +182,136 @@ export default function DateRangePickerPopover(props: DateRangePickerPopoverProp
     }
   };
 
+  const applyTypedCheckIn = (raw: string, onCommit: boolean): boolean => {
+    const parsed = parseUserDateInput(raw, onCommit);
+
+    if (parsed.kind === "empty") {
+      setInputError(null);
+      if (onCommit) setCheckInDraft(null);
+      if (props.checkIn) {
+        props.onChange("", props.checkOut);
+      }
+      return true;
+    }
+
+    if (parsed.kind === "incomplete") {
+      setInputError(null);
+      return false;
+    }
+
+    if (parsed.kind === "invalid") {
+      setInputError(parsed.message);
+      return false;
+    }
+
+    if (parsed.iso < today.iso) {
+      setInputError("Check-in date cannot be in the past.");
+      return false;
+    }
+
+    setInputError(null);
+    const nextOut = props.checkOut && props.checkOut > parsed.iso ? props.checkOut : "";
+    if (!nextOut && props.checkOut) {
+      setCheckOutDraft(null);
+    }
+    props.onChange(parsed.iso, nextOut);
+    jumpCalendarToIso(parsed.iso);
+    if (onCommit) {
+      setCheckInDraft(null);
+      if (checkInInputEl) checkInInputEl.value = formatUsDate(parsed.iso);
+    }
+    return true;
+  };
+
+  const applyTypedCheckOut = (raw: string, onCommit: boolean): boolean => {
+    const parsed = parseUserDateInput(raw, onCommit);
+
+    if (parsed.kind === "empty") {
+      setInputError(null);
+      if (onCommit) setCheckOutDraft(null);
+      if (props.checkOut) {
+        props.onChange(props.checkIn, "");
+      }
+      return true;
+    }
+
+    if (parsed.kind === "incomplete") {
+      setInputError(null);
+      return false;
+    }
+
+    if (parsed.kind === "invalid") {
+      setInputError(parsed.message);
+      return false;
+    }
+
+    if (parsed.iso < today.iso) {
+      setInputError("Check-out date cannot be in the past.");
+      return false;
+    }
+
+    if (props.checkIn && parsed.iso <= props.checkIn) {
+      setInputError("Check-out must be after check-in.");
+      return false;
+    }
+
+    setInputError(null);
+    props.onChange(props.checkIn, parsed.iso);
+    jumpCalendarToIso(props.checkIn || parsed.iso);
+    if (onCommit) {
+      setCheckOutDraft(null);
+      if (checkOutInputEl) checkOutInputEl.value = formatUsDate(parsed.iso);
+    }
+    return true;
+  };
+
+  const handleCheckInKeyDown = (e: KeyboardEvent & { currentTarget: HTMLInputElement }) => {
+    if (e.key !== "Enter") return;
+    const raw = e.currentTarget.value;
+    const formatted = props.checkIn ? formatUsDate(props.checkIn) : "";
+    if (raw !== formatted || checkInDraft() !== null) {
+      const ok = applyTypedCheckIn(raw, true);
+      if (!ok) {
+        e.preventDefault();
+        return;
+      }
+    }
+    if ((props.checkIn || raw.trim()) && !props.checkOut) {
+      e.preventDefault();
+      checkOutInputEl?.focus();
+    } else {
+      setOpen(false);
+    }
+  };
+
+  const handleCheckOutKeyDown = (e: KeyboardEvent & { currentTarget: HTMLInputElement }) => {
+    if (e.key !== "Enter") return;
+    const raw = e.currentTarget.value;
+    const formatted = props.checkOut ? formatUsDate(props.checkOut) : "";
+    if (raw !== formatted || checkOutDraft() !== null) {
+      const ok = applyTypedCheckOut(raw, true);
+      if (!ok) {
+        e.preventDefault();
+        return;
+      }
+    }
+    if ((props.checkOut || raw.trim()) && !props.checkIn) {
+      e.preventDefault();
+      checkInInputEl?.focus();
+    } else {
+      setOpen(false);
+    }
+  };
+
   const handleDateClick = (iso: string) => {
     if (iso < today.iso) return;
 
     const currentIn = props.checkIn;
     const currentOut = props.checkOut;
+
+    setInputError(null);
+    setCheckInDraft(null);
+    setCheckOutDraft(null);
 
     if (!currentIn || (currentIn && currentOut) || iso <= currentIn) {
       props.onChange(iso, "");
@@ -194,6 +325,9 @@ export default function DateRangePickerPopover(props: DateRangePickerPopoverProp
 
   const handleClear = (e?: Event) => {
     e?.stopPropagation();
+    setCheckInDraft(null);
+    setCheckOutDraft(null);
+    setInputError(null);
     props.onChange("", "");
     setHoveredIso(null);
   };
@@ -234,6 +368,9 @@ export default function DateRangePickerPopover(props: DateRangePickerPopoverProp
       ? "label-text text-xs font-semibold mb-1"
       : "label-text text-xs font-bold uppercase opacity-70 mb-1");
 
+  const hasAnyValue = () =>
+    Boolean(props.checkIn || props.checkOut || checkInDraft() || checkOutDraft());
+
   return (
     <div
       ref={(el) => {
@@ -247,49 +384,107 @@ export default function DateRangePickerPopover(props: DateRangePickerPopoverProp
         <span class={resolvedLabelClass()}>Check-Out</span>
       </div>
 
-      {/* Combined Check-In | Check-Out Trigger */}
+      {/* Combined Check-In | Check-Out Editable Trigger */}
       <div
         class={`flex items-center border rounded-field bg-base-100 transition ${
-          open()
+          inputError()
+            ? "border-error ring-2 ring-error/20"
+            : open()
             ? "border-primary ring-2 ring-primary/20"
             : "border-base-content/20 hover:border-base-content/40"
         } ${isSmall() ? "h-8 text-xs" : "h-10 text-sm"}`}
       >
-        <button
-          type="button"
-          aria-expanded={open() ? "true" : "false"}
-          aria-haspopup="dialog"
-          aria-label="Choose check-in and check-out dates"
-          onClick={togglePopover}
-          class="grid grid-cols-2 flex-1 h-full items-center text-left cursor-pointer"
-        >
-          <span
-            class={`flex items-center gap-1.5 px-3 h-full border-r border-base-300 truncate ${
-              props.checkIn ? "font-medium text-base-content" : "opacity-55"
-            }`}
-          >
-            <CalendarIcon class={isSmall() ? "w-3.5 h-3.5 shrink-0 opacity-70" : "w-4 h-4 shrink-0 opacity-70"} />
-            <span class="truncate">
-              {props.checkIn ? formatUsDate(props.checkIn) : "Add date"}
-            </span>
-          </span>
-          <span
-            class={`flex items-center justify-between gap-1 px-3 h-full truncate ${
-              props.checkOut ? "font-medium text-base-content" : "opacity-55"
-            }`}
-          >
-            <span class="truncate">
-              {props.checkOut ? formatUsDate(props.checkOut) : "Add date"}
-            </span>
+        <div class="grid grid-cols-2 flex-1 h-full items-center min-w-0">
+          {/* Check-In field + calendar toggle button */}
+          <div class="flex items-center gap-1.5 pl-2 pr-2 h-full border-r border-base-300 min-w-0">
+            <button
+              type="button"
+              aria-expanded={open() ? "true" : "false"}
+              aria-haspopup="dialog"
+              aria-label="Choose check-in and check-out dates"
+              title="Open calendar"
+              onClick={togglePopover}
+              class="btn btn-ghost btn-xs btn-square shrink-0 opacity-75 hover:opacity-100"
+            >
+              <CalendarIcon class={isSmall() ? "w-3.5 h-3.5" : "w-4 h-4"} />
+            </button>
+            <input
+              ref={(el) => {
+                checkInInputEl = el;
+              }}
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              aria-label="Check-in date"
+              placeholder="MM-DD-YYYY"
+              value={displayedCheckIn()}
+              onFocus={() => {
+                if (!open()) openPopover(props.checkIn);
+              }}
+              onClick={() => {
+                if (!open()) openPopover(props.checkIn);
+              }}
+              onInput={(e) => {
+                const raw = e.currentTarget.value;
+                setCheckInDraft(raw);
+                if (!open()) setOpen(true);
+                applyTypedCheckIn(raw, false);
+              }}
+              onBlur={(e) => {
+                const raw = e.currentTarget.value;
+                const formatted = props.checkIn ? formatUsDate(props.checkIn) : "";
+                if (raw !== formatted || checkInDraft() !== null) {
+                  applyTypedCheckIn(raw, true);
+                }
+              }}
+              onKeyDown={handleCheckInKeyDown}
+              class="w-full min-w-0 h-full bg-transparent outline-none font-medium text-base-content placeholder:font-normal placeholder:opacity-55"
+            />
+          </div>
+
+          {/* Check-Out field + nights badge */}
+          <div class="flex items-center justify-between gap-1 px-2.5 h-full min-w-0">
+            <input
+              ref={(el) => {
+                checkOutInputEl = el;
+              }}
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              aria-label="Check-out date"
+              placeholder="MM-DD-YYYY"
+              value={displayedCheckOut()}
+              onFocus={() => {
+                if (!open()) openPopover(props.checkOut || props.checkIn);
+              }}
+              onClick={() => {
+                if (!open()) openPopover(props.checkOut || props.checkIn);
+              }}
+              onInput={(e) => {
+                const raw = e.currentTarget.value;
+                setCheckOutDraft(raw);
+                if (!open()) setOpen(true);
+                applyTypedCheckOut(raw, false);
+              }}
+              onBlur={(e) => {
+                const raw = e.currentTarget.value;
+                const formatted = props.checkOut ? formatUsDate(props.checkOut) : "";
+                if (raw !== formatted || checkOutDraft() !== null) {
+                  applyTypedCheckOut(raw, true);
+                }
+              }}
+              onKeyDown={handleCheckOutKeyDown}
+              class="w-full min-w-0 h-full bg-transparent outline-none font-medium text-base-content placeholder:font-normal placeholder:opacity-55"
+            />
             <Show when={nights() > 0 && !isSmall()}>
               <span class="badge badge-primary badge-soft badge-xs shrink-0">
                 {nights()}n
               </span>
             </Show>
-          </span>
-        </button>
+          </div>
+        </div>
 
-        <Show when={props.checkIn || props.checkOut}>
+        <Show when={hasAnyValue()}>
           <button
             type="button"
             aria-label="Clear dates"
@@ -302,6 +497,13 @@ export default function DateRangePickerPopover(props: DateRangePickerPopoverProp
         </Show>
       </div>
 
+      {/* Inline validation error when popover is closed */}
+      <Show when={inputError() && !open()}>
+        <p role="alert" class="mt-1 text-xs text-error">
+          {inputError()}
+        </p>
+      </Show>
+
       {/* Two-Month Calendar Popover */}
       <Show when={open()}>
         <div
@@ -310,6 +512,12 @@ export default function DateRangePickerPopover(props: DateRangePickerPopoverProp
           class="absolute left-0 right-0 sm:right-auto sm:w-[34rem] max-w-[calc(100vw-2rem)] z-50 mt-2 rounded-box border border-base-300 bg-base-100 p-4 shadow-2xl space-y-3"
           onMouseLeave={() => setHoveredIso(null)}
         >
+          <Show when={inputError()}>
+            <div role="alert" class="alert alert-error alert-soft py-2 px-3 text-xs">
+              <span>{inputError()}</span>
+            </div>
+          </Show>
+
           {/* Header: Month Navigation + Status Prompt */}
           <div class="flex items-center justify-between gap-2">
             <button
@@ -433,8 +641,8 @@ export default function DateRangePickerPopover(props: DateRangePickerPopoverProp
                 when={props.checkIn && props.checkOut}
                 fallback={
                   props.checkIn
-                    ? `Check-in: ${formatUsDate(props.checkIn)} — pick check-out`
-                    : "Click a check-in date, then check-out"
+                    ? `Check-in: ${formatUsDate(props.checkIn)} — type or pick check-out`
+                    : "Type MM-DD-YYYY above or click dates"
                 }
               >
                 {formatUsDate(props.checkIn)} → {formatUsDate(props.checkOut)}
@@ -442,7 +650,7 @@ export default function DateRangePickerPopover(props: DateRangePickerPopoverProp
             </span>
 
             <div class="flex items-center gap-1.5">
-              <Show when={props.checkIn || props.checkOut}>
+              <Show when={hasAnyValue()}>
                 <button
                   type="button"
                   class="btn btn-ghost btn-xs"

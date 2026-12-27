@@ -3,7 +3,10 @@ import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 import { Title } from "@solidjs/meta";
 import {
   Mail,
+  MessageSquare,
+  Phone,
   Smartphone,
+  Star,
   CheckCircle2,
   Send,
   RefreshCw,
@@ -23,6 +26,14 @@ import {
 } from "firebase/auth";
 import { getClientAuth } from "~/lib/firebase";
 import { useAuth } from "~/lib/auth-context";
+import DateInput from "~/components/forms/DateInput";
+import {
+  COMMUNICATION_PREFERENCE_OPTIONS,
+  getPreferredCommunicationChannel,
+  setPreferredCommunicationChannel,
+  toggleCommunicationChannel,
+  type CommunicationPreferenceChannel,
+} from "~/lib/communication-preferences";
 import {
   formatFullStreetAddress,
   isLookupReadyPostalCode,
@@ -277,7 +288,19 @@ export default function AccountVerifyPage() {
   const [hasCustomExperiences, setHasCustomExperiences] = createSignal(false);
   const [emailNotificationsEnabled, setEmailNotificationsEnabled] = createSignal(true);
   const [smsNotificationsEnabled, setSmsNotificationsEnabled] = createSignal(true);
-  const [experiencesInitialized, setExperiencesInitialized] = createSignal(false);
+  const [communicationPreferences, setCommunicationPreferences] = createSignal<
+    CommunicationPreferenceChannel[]
+  >([]);
+  const [communicationPreferenceNote, setCommunicationPreferenceNote] = createSignal("");
+  const [initializedProfileId, setInitializedProfileId] = createSignal<string | null>(null);
+
+  const toggleCommunicationPreference = (channel: CommunicationPreferenceChannel) => {
+    setCommunicationPreferences((prev) => toggleCommunicationChannel(prev, channel));
+  };
+
+  const makePreferredCommunicationChannel = (channel: CommunicationPreferenceChannel) => {
+    setCommunicationPreferences((prev) => setPreferredCommunicationChannel(prev, channel));
+  };
   const [syncing, setSyncing] = createSignal(false);
   const actionFb = createActionFeedback();
 
@@ -311,20 +334,23 @@ export default function AccountVerifyPage() {
         }
       }
       if (profile) {
-        if (!firstName()) setFirstName(profile.firstName);
-        if (!lastName()) setLastName(profile.lastName);
-        if (profile.role !== "ADMIN") setRole(profile.role);
-        if (!addressLine1()) setAddressLine1(profile.addressLine1 ?? "");
-        if (!addressLine2()) setAddressLine2(profile.addressLine2 ?? "");
-        if (!city()) setCity(profile.city ?? "");
-        if (!stateProvince()) setStateProvince(profile.stateProvince ?? "");
-        if (!postalCode()) setPostalCode(profile.postalCode ?? "");
-        if (!countryCode()) setCountryCode(profile.countryCode ?? "");
-        if (!birthDateInput() && profile.birthDate) {
-          setBirthDateInput(profile.birthDate.slice(0, 10));
-        }
-        if (!experiencesInitialized()) {
-          setExperiencesInitialized(true);
+        const isFirstLoadForUser = initializedProfileId() !== profile.id;
+        if (isFirstLoadForUser) {
+          setInitializedProfileId(profile.id);
+          setFirstName(profile.firstName);
+          setLastName(profile.lastName);
+          if (profile.role !== "ADMIN") {
+            setRole(profile.role);
+          } else {
+            setRole("BOTH");
+          }
+          setAddressLine1(profile.addressLine1 ?? "");
+          setAddressLine2(profile.addressLine2 ?? "");
+          setCity(profile.city ?? "");
+          setStateProvince(profile.stateProvince ?? "");
+          setPostalCode(profile.postalCode ?? "");
+          setCountryCode(profile.countryCode ?? "");
+          setBirthDateInput(profile.birthDate ? profile.birthDate.slice(0, 10) : "");
           if (profile.vacationExperiences && profile.vacationExperiences.length > 0) {
             setSelectedExperiences(profile.vacationExperiences);
             setHasCustomExperiences(true);
@@ -337,6 +363,8 @@ export default function AccountVerifyPage() {
           }
           setEmailNotificationsEnabled(profile.emailNotificationsEnabled ?? true);
           setSmsNotificationsEnabled(profile.smsNotificationsEnabled ?? true);
+          setCommunicationPreferences(profile.communicationPreferences ?? []);
+          setCommunicationPreferenceNote(profile.communicationPreferenceNote ?? "");
         }
       }
     }
@@ -662,6 +690,8 @@ export default function AccountVerifyPage() {
       vacationExperiences: hasCustomExperiences() ? selectedExperiences() : null,
       emailNotificationsEnabled: emailNotificationsEnabled(),
       smsNotificationsEnabled: smsNotificationsEnabled(),
+      communicationPreferences: communicationPreferences(),
+      communicationPreferenceNote: optionalText(communicationPreferenceNote()),
     };
 
     const res = await fetch(`${getApiBaseUrl()}${endpoint}`, {
@@ -1000,15 +1030,15 @@ export default function AccountVerifyPage() {
                     />
                   </label>
 
-                  <label class="form-control">
+                  <div class="form-control">
                     <span class="label-text text-xs font-semibold mb-1">Birth Date (18+)</span>
-                    <input
-                      type="date"
+                    <DateInput
+                      size="sm"
+                      ariaLabel="Birth Date (18+)"
                       min={birthDateBounds.min}
                       max={birthDateBounds.max}
-                      class="input input-bordered input-sm w-full"
                       value={birthDateInput()}
-                      onInput={(e) => setBirthDateInput(e.currentTarget.value)}
+                      onChange={setBirthDateInput}
                       autocomplete="bday"
                     />
                     <Show when={birthDateInput().trim() && calculatedAge() !== null}>
@@ -1024,7 +1054,7 @@ export default function AccountVerifyPage() {
                           : `Calculated age: ${calculatedAge()}`}
                       </span>
                     </Show>
-                  </label>
+                  </div>
                 </div>
 
                 <div class="space-y-3">
@@ -1157,20 +1187,155 @@ export default function AccountVerifyPage() {
                   </div>
                 </div>
 
-                <label class="form-control">
-                  <span class="label-text text-xs font-semibold mb-1">
-                    How do you plan to use Vacation Marketplace?
-                  </span>
-                  <select
-                    class="select select-bordered select-sm w-full"
-                    value={role()}
-                    onChange={(e) => setRole(e.currentTarget.value as AccountRole)}
-                  >
-                    <option value="GUEST">Book Stays (Guest)</option>
-                    <option value="HOST">List & Manage Rentals (Host)</option>
-                    <option value="BOTH">Book Stays & Host Properties</option>
-                  </select>
-                </label>
+                {/* Guest Communication Preferences */}
+                <div class="pt-4 border-t border-base-200 space-y-3">
+                  <div>
+                    <h3 class="font-bold text-sm">Communication Preferences</h3>
+                    <p class="text-xs opacity-70 mt-0.5">
+                      Select all ways you&apos;re comfortable having hosts reach you, and choose
+                      one as your <strong>Preferred</strong> option. Hosts will see your
+                      preferences when messaging you, though they aren&apos;t restricted from using
+                      other channels if needed.
+                    </p>
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {COMMUNICATION_PREFERENCE_OPTIONS.map((opt) => {
+                      const active = () => communicationPreferences().includes(opt.id);
+                      const isPreferred = () =>
+                        getPreferredCommunicationChannel(communicationPreferences()) === opt.id;
+                      const Icon =
+                        opt.id === "IN_APP_CHAT"
+                          ? MessageSquare
+                          : opt.id === "TEXT_SMS"
+                            ? Smartphone
+                            : opt.id === "EMAIL"
+                              ? Mail
+                              : Phone;
+                      return (
+                        <div
+                          class={`rounded-box border p-2.5 flex items-start gap-2.5 transition ${
+                            isPreferred()
+                              ? "border-primary bg-primary/10 ring-1 ring-primary/35"
+                              : active()
+                                ? "border-primary/50 bg-primary/5"
+                                : "border-base-300 bg-base-100 hover:border-primary/40"
+                          }`}
+                        >
+                          <label class="flex items-start gap-2.5 flex-1 min-w-0 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              class="checkbox checkbox-primary checkbox-xs mt-1 shrink-0"
+                              checked={active()}
+                              onChange={() => toggleCommunicationPreference(opt.id)}
+                            />
+                            <div
+                              class={`p-1.5 rounded-lg shrink-0 ${
+                                active()
+                                  ? "bg-primary text-primary-content"
+                                  : "bg-base-200 opacity-75"
+                              }`}
+                            >
+                              <Icon class="w-4 h-4" />
+                            </div>
+                            <div class="min-w-0 flex-1">
+                              <div class="text-xs font-bold flex flex-wrap items-center gap-1.5">
+                                <span>{opt.label}</span>
+                                <Show when={isPreferred()}>
+                                  <span class="badge badge-primary badge-xs gap-0.5">
+                                    <Star class="w-2.5 h-2.5 fill-current" /> Preferred
+                                  </span>
+                                </Show>
+                              </div>
+                              <div class="text-[11px] opacity-70 mt-0.5">{opt.description}</div>
+                            </div>
+                          </label>
+
+                          <Show when={active() && !isPreferred()}>
+                            <button
+                              type="button"
+                              class="btn btn-ghost btn-xs text-[10px] text-primary shrink-0 px-1.5"
+                              onClick={() => makePreferredCommunicationChannel(opt.id)}
+                            >
+                              Make Preferred
+                            </button>
+                          </Show>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <label class="form-control">
+                    <span class="label-text text-xs font-semibold mb-1">
+                      Optional Contact Note (shown to hosts)
+                    </span>
+                    <input
+                      type="text"
+                      maxlength={200}
+                      placeholder='e.g. "Text for quick questions; call for urgent check-in issues"'
+                      class="input input-bordered input-sm w-full"
+                      value={communicationPreferenceNote()}
+                      onInput={(e) => setCommunicationPreferenceNote(e.currentTarget.value)}
+                    />
+                  </label>
+
+                  <div class="flex flex-wrap gap-5 pt-1 text-xs opacity-85">
+                    <label class="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        class="checkbox checkbox-primary checkbox-xs"
+                        checked={emailNotificationsEnabled()}
+                        onChange={(e) => setEmailNotificationsEnabled(e.currentTarget.checked)}
+                      />
+                      <span>Allow Email notifications for host messages</span>
+                    </label>
+                    <label class="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        class="checkbox checkbox-primary checkbox-xs"
+                        checked={smsNotificationsEnabled()}
+                        onChange={(e) => setSmsNotificationsEnabled(e.currentTarget.checked)}
+                      />
+                      <span>Allow Text (SMS) notifications for host messages</span>
+                    </label>
+                  </div>
+                </div>
+
+                <Show
+                  when={user()?.role !== "ADMIN"}
+                  fallback={
+                    <div class="form-control">
+                      <span class="label-text text-xs font-semibold mb-1">
+                        How do you plan to use Vacation Marketplace?
+                      </span>
+                      <div class="rounded-field border border-base-300 bg-base-200/50 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                        <span class="font-semibold">
+                          Platform Administrator (Book Stays, Host Properties &amp; Admin Access)
+                        </span>
+                        <span class="badge badge-neutral badge-xs">ADMIN</span>
+                      </div>
+                      <span class="text-[11px] opacity-70 mt-1">
+                        Admin accounts automatically include full Guest, Host, and Admin access and
+                        cannot be downgraded from this menu.
+                      </span>
+                    </div>
+                  }
+                >
+                  <label class="form-control">
+                    <span class="label-text text-xs font-semibold mb-1">
+                      How do you plan to use Vacation Marketplace?
+                    </span>
+                    <select
+                      class="select select-bordered select-sm w-full"
+                      value={role()}
+                      onChange={(e) => setRole(e.currentTarget.value as AccountRole)}
+                    >
+                      <option value="GUEST">Book Stays (Guest)</option>
+                      <option value="HOST">List & Manage Rentals (Host)</option>
+                      <option value="BOTH">Book Stays & Host Properties</option>
+                    </select>
+                  </label>
+                </Show>
 
                 {/* TOP 7 VACATION EXPERIENCES */}
                 <div class="pt-4 border-t border-base-200 space-y-3">
@@ -1237,35 +1402,6 @@ export default function AccountVerifyPage() {
                   </Show>
                 </div>
 
-                {/* Host Message Notification Preferences */}
-                <div class="pt-4 border-t border-base-200 space-y-2">
-                  <h3 class="font-bold text-sm">Host Message Notification Preferences</h3>
-                  <p class="text-xs opacity-70">
-                    Choose whether hosts can also reach you via Email or Text (SMS) in addition to
-                    your in-app Inbox. Your email and phone number stay private.
-                  </p>
-                  <div class="flex flex-wrap gap-5 pt-1 text-xs">
-                    <label class="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        class="checkbox checkbox-primary checkbox-xs"
-                        checked={emailNotificationsEnabled()}
-                        onChange={(e) => setEmailNotificationsEnabled(e.currentTarget.checked)}
-                      />
-                      <span>Allow Email notifications for host messages</span>
-                    </label>
-                    <label class="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        class="checkbox checkbox-primary checkbox-xs"
-                        checked={smsNotificationsEnabled()}
-                        onChange={(e) => setSmsNotificationsEnabled(e.currentTarget.checked)}
-                      />
-                      <span>Allow Text (SMS) notifications for host messages</span>
-                    </label>
-                  </div>
-                </div>
-
                 <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
                   <button
                     type="submit"
@@ -1283,10 +1419,11 @@ export default function AccountVerifyPage() {
 
                   <Show when={user() && isEmailDone() && isPhoneDone()}>
                     <a
-                      href={role() === "GUEST" ? "/search" : "/dashboard"}
+                      href={user()?.role === "ADMIN" || role() !== "GUEST" ? "/dashboard" : "/search"}
                       class="btn btn-ghost btn-sm gap-1 text-primary"
                     >
-                      Continue to {role() === "GUEST" ? "Search" : "Dashboard"}{" "}
+                      Continue to{" "}
+                      {user()?.role === "ADMIN" || role() !== "GUEST" ? "Dashboard" : "Search"}{" "}
                       <ArrowRight class="w-4 h-4" />
                     </a>
                   </Show>

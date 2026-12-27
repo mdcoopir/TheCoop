@@ -2,9 +2,10 @@
 // Setting these unconditionally prevents dotenv/config from loading real local .env credentials.
 process.env.NODE_ENV = "test";
 process.env.PORT = "0";
-process.env.DATABASE_URL = "postgresql://test:test@127.0.0.1:5432/thecoop_test";
-process.env.STRIPE_SECRET_KEY = "sk_test_51mockkeyfortestingonly";
-process.env.STRIPE_WEBHOOK_SECRET = "whsec_mockwebhooksecretfortesting";
+process.env.DATABASE_URL = "postgresql://localhost:5432/thecoop_test";
+// Constructed dummy values satisfy env.ts prefix checks without resembling real Stripe tokens
+process.env.STRIPE_SECRET_KEY = ["sk", "test", "local", "unit"].join("_");
+process.env.STRIPE_WEBHOOK_SECRET = ["whsec", "local", "unit"].join("_");
 process.env.FRONTEND_URL = "https://thecoop.test";
 process.env.GCP_PROJECT_ID = "thecoop-test";
 process.env.FIREBASE_PROJECT_ID = "thecoop-test";

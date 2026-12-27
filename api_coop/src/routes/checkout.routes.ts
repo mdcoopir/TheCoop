@@ -24,6 +24,7 @@ import {
   isPayPalPaymentRef,
 } from "../services/paypal.service.js";
 import { dispatchBookingConfirmedAutomation } from "../services/messaging.service.js";
+import { pushConfirmedBookingToOwnerRez } from "../services/ownerrez.service.js";
 import {
   requireAuth,
   requireVerifiedIdentity,
@@ -32,6 +33,12 @@ import {
 import { validate } from "../middleware/validate.js";
 import { evaluateUserMemberships } from "../services/memberships.service.js";
 import { resolveEffectivePricingForEmail } from "../services/user-pricing.service.js";
+import {
+  buildPg13RejectionPayload,
+  deleteRejectedGcsObjectBestEffort,
+  verifyImageUrlPg13,
+  verifyTextPg13,
+} from "../services/content-moderation.service.js";
 import { syncUserSubscription } from "./webhooks.routes.js";
 
 const router = Router();
@@ -317,8 +324,9 @@ router.post(
         void stripe.paymentIntents.cancel(previousStripePiId).catch(() => {});
       }
 
-      // Trigger BOOKING_CONFIRMED automated host messages asynchronously
+      // Trigger BOOKING_CONFIRMED automated host messages & OwnerRez sync asynchronously
       void dispatchBookingConfirmedAutomation(existing.id).catch(() => {});
+      void pushConfirmedBookingToOwnerRez(existing.id).catch(() => {});
 
       return res.status(200).json({
         bookingId: existing.id,
@@ -346,6 +354,22 @@ router.post(
       if (!user) return res.status(401).json({ error: "User profile not found" });
 
       const body = req.body as z.infer<typeof adCheckoutSchema>;
+
+      const titleCheck = await verifyTextPg13(body.title, { context: "ad campaign title" });
+      if (!titleCheck.allowed) {
+        return res.status(422).json(buildPg13RejectionPayload("ad campaign", titleCheck));
+      }
+      const bannerCheck = await verifyImageUrlPg13({
+        imageUrl: body.imageUrl,
+        context: "ad banner image",
+      });
+      if (!bannerCheck.allowed) {
+        await deleteRejectedGcsObjectBestEffort(body.imageUrl);
+        return res
+          .status(422)
+          .json(buildPg13RejectionPayload("ad banner image", bannerCheck));
+      }
+
       const startMs = new Date(body.startAt).getTime();
       const endMs = new Date(body.endAt).getTime();
       const days = Math.max(1, Math.ceil((endMs - startMs) / (1000 * 60 * 60 * 24)));

@@ -705,17 +705,17 @@ export function getPricingGuideFieldInfo(
       title: "Far-Out Bookings (90+ days)",
       section: "AI_CORE",
       whatItIs: {
-        summary: "Adds a gradual early-bird premium for guests booking months in advance so you don't sell peak future dates too cheaply.",
+        summary: "Adds a gradual premium for guests booking months in advance so you don't sell peak future dates too cheaply.",
         moreDetails:
           "Travelers booking 4–10 months ahead are often planning around weddings, holidays, or big events you may not even know about yet. A gradual far-out premium protects your future calendar.",
       },
       howItIsUsed: {
         summary:
-          "When set to Early-Bird Premium, linearly ramps from 0% at day 60–90 up to +10% (or AI-recommended %) for stays booked 6+ months out—without double-stacking on short peak holiday spikes.",
+          "When set to Hold Premium (+10%), linearly ramps from 0% at day 60–90 up to +10% (or AI-recommended %) for stays booked 6+ months out—without double-stacking on short peak holiday spikes.",
         moreDetails:
           "As those dates get closer, the premium smoothly fades away back to 0%, so unbooked dates automatically become more competitive in the main booking window.",
       },
-      aiRecommendedLabel: "Early-Bird +10%",
+      aiRecommendedLabel: "Hold Premium (+10%)",
       whyAiRecommended: {
         summary:
           "Prevents bargain hunters from locking up next year's prime dates early while still converting serious planners at a healthy premium.",
@@ -774,11 +774,11 @@ export function getPricingGuideFieldInfo(
       },
       howItIsUsed: {
         summary:
-          "Auto-Adjust applies live pacing automatically; Suggest Only holds pacing neutral; Paused disables automatic pacing/recency adjustments.",
+          "Auto-Calibrate applies live pacing automatically; Suggest Only holds pacing neutral; Paused disables automatic pacing/recency adjustments.",
         moreDetails:
           "Combines both TheCoop reservations and synced Airbnb/Vrbo iCal blocks so cross-platform bookings count toward your true pace.",
       },
-      aiRecommendedLabel: "Auto-Adjust (Bounded ±12%)",
+      aiRecommendedLabel: "Auto-Calibrate (Recommended)",
       whyAiRecommended: {
         summary: "Reacts automatically to real booking demand on your listing while capping swings to a safe ±12–15% band.",
         moreDetails:
@@ -808,7 +808,7 @@ export function getPricingGuideFieldInfo(
         moreDetails:
           "Leaving this on Auto derives the swing smoothly from your Main Pricing Goal.",
       },
-      aiRecommendedLabel: "Auto (from Goal)",
+      aiRecommendedLabel: "Recommended (Full Market Curve)",
       whyAiRecommended: {
         summary: "Follows verified 12-month local market seasonality without over-amplifying or flattening demand.",
         moreDetails:
@@ -866,13 +866,13 @@ export function getPricingGuideFieldInfo(
         summary:
           "Applied after all dynamic multipliers and right before enforcing your Minimum Floor and Maximum Ceiling.",
         moreDetails:
-          "Nearest $1 keeps exact math; Nearest $5 rounds cleanly (e.g., $185); Ending in 9 rounds to the nearest $10 minus $1 (e.g., $179, $199).",
+          "Exact ($1 — Default) keeps exact math; Nearest $5 rounds cleanly (e.g., $185); Ending in 9 rounds to the nearest $10 minus $1 (e.g., $179, $199).",
       },
-      aiRecommendedLabel: "Nearest $1 (Default)",
+      aiRecommendedLabel: "Exact ($1 — Default)",
       whyAiRecommended: {
         summary: "Preserves exact dynamic price precision without distorting small lead-time or weekday adjustments.",
         moreDetails:
-          "On lower-priced listings ($70–$120), rounding to $5 or ending in 9 can shift a price by 4–8%, whereas Nearest $1 stays pinpoint accurate.",
+          "On lower-priced listings ($70–$120), rounding to $5 or ending in 9 can shift a price by 4–8%, whereas Exact ($1 — Default) stays pinpoint accurate.",
       },
       whenToUseOther: {
         summary:
@@ -890,7 +890,7 @@ export function getPricingGuideFieldInfo(
       whatItIs: {
         summary: "Lets power users replace AI's automatic last-minute %, window days, far-out +%, and orphan-gap % with exact custom numbers.",
         moreDetails:
-          "Leaving these blank lets AI use the calibrated presets from your profile (Market-Driven / Early-Bird / Auto-Fill). Entering a number overrides that specific lever directly.",
+          "Leaving these blank lets AI use the calibrated presets from your profile (Market-Driven / Hold Premium (+10%) / Auto-Fill Gaps). Entering a number overrides that specific lever directly.",
       },
       howItIsUsed: {
         summary:

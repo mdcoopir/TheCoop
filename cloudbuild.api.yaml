@@ -1,0 +1,117 @@
+# Fast API-only build & deploy (Express API + scheduled maintenance job on Cloud Run)
+# Usage: gcloud builds submit --project=vmp-test-517517 --config=cloudbuild.api.yaml .
+
+options:
+  machineType: E2_HIGHCPU_8
+  logging: CLOUD_LOGGING_ONLY
+
+substitutions:
+  _REGION: us-west4
+  _VERTEX_LOCATION: global
+  _VERTEX_EMBEDDING_LOCATION: us-central1
+  _GEMINI_CHAT_MODEL: gemini-3.5-flash
+  _GEMINI_EMBEDDING_MODEL: text-embedding-005
+  _AR_REPO: the-coop
+  _API_SERVICE: coop-api
+  _MAINTENANCE_JOB: coop-maintenance
+  _API_SERVICE_ACCOUNT: coop-api-sa
+  _API_DB_POOL_MAX: "5"
+  # Set _APP_ENV=production for production builds (hard-disables mock search delays)
+  _APP_ENV: test
+  _VRBO_PROVIDER_MODE: mock
+  _AIRBNB_PROVIDER_MODE: mock
+  _CLOUD_SQL_INSTANCE: vmp-test-517517:us-west4:coop-postgres
+  _GCS_MEDIA_BUCKET: coop-media-vmp-test-517517
+  _CDN_BASE_URL: https://storage.googleapis.com/coop-media-vmp-test-517517
+  _WEB_PUBLIC_URL: https://coop-web-1030984608933.us-west4.run.app
+  _FIREBASE_PROJECT_ID: thecoop-516021
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    id: build-api-deps
+    waitFor: ['-']
+    env: ['DOCKER_BUILDKIT=1']
+    args:
+      - build
+      - --target=deps
+      - --build-arg=BUILDKIT_INLINE_CACHE=1
+      - --cache-from=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:deps-cache
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:deps-cache
+      - ./api_coop
+
+  - name: gcr.io/cloud-builders/docker
+    id: push-api-cache
+    waitFor: [build-api-deps]
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:deps-cache
+
+  - name: gcr.io/cloud-builders/docker
+    id: build-api
+    waitFor: [build-api-deps]
+    env: ['DOCKER_BUILDKIT=1']
+    args:
+      - build
+      - --build-arg=BUILDKIT_INLINE_CACHE=1
+      - --cache-from=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:deps-cache
+      - --cache-from=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:latest
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:${BUILD_ID}
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:latest
+      - ./api_coop
+
+  - name: gcr.io/cloud-builders/docker
+    id: push-api
+    waitFor: [build-api]
+    entrypoint: sh
+    args:
+      - -c
+      - |
+        docker push ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:${BUILD_ID} &&
+        docker push ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:latest
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    id: deploy-api
+    waitFor: [push-api]
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_API_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:${BUILD_ID}
+      - --region=${_REGION}
+      - --platform=managed
+      - --service-account=${_API_SERVICE_ACCOUNT}@${PROJECT_ID}.iam.gserviceaccount.com
+      - --allow-unauthenticated
+      - --port=8080
+      - --cpu=1
+      - --memory=512Mi
+      - --min-instances=0
+      - --max-instances=10
+      - --add-cloudsql-instances=${_CLOUD_SQL_INSTANCE}
+      - --set-env-vars=NODE_ENV=production,APP_ENV=${_APP_ENV},GCP_PROJECT_ID=${PROJECT_ID},FIREBASE_PROJECT_ID=${_FIREBASE_PROJECT_ID},CLOUD_SQL_INSTANCE_CONNECTION_NAME=${_CLOUD_SQL_INSTANCE},GCP_LOCATION=${_REGION},VERTEX_LOCATION=${_VERTEX_LOCATION},VERTEX_EMBEDDING_LOCATION=${_VERTEX_EMBEDDING_LOCATION},GEMINI_CHAT_MODEL=${_GEMINI_CHAT_MODEL},GEMINI_EMBEDDING_MODEL=${_GEMINI_EMBEDDING_MODEL},DB_POOL_MAX=${_API_DB_POOL_MAX},VRBO_PROVIDER_MODE=${_VRBO_PROVIDER_MODE},AIRBNB_PROVIDER_MODE=${_AIRBNB_PROVIDER_MODE},GCS_MEDIA_BUCKET=${_GCS_MEDIA_BUCKET},CDN_BASE_URL=${_CDN_BASE_URL},FRONTEND_URL=${_WEB_PUBLIC_URL}
+      - --set-secrets=DATABASE_URL=coop-database-url:latest,STRIPE_SECRET_KEY=coop-stripe-secret-key:latest,STRIPE_WEBHOOK_SECRET=coop-stripe-webhook-secret:latest
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    id: deploy-maintenance-job
+    waitFor: [push-api]
+    entrypoint: gcloud
+    args:
+      - run
+      - jobs
+      - deploy
+      - ${_MAINTENANCE_JOB}
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_API_SERVICE}:${BUILD_ID}
+      - --region=${_REGION}
+      - --service-account=${_API_SERVICE_ACCOUNT}@${PROJECT_ID}.iam.gserviceaccount.com
+      - --command=node
+      - --args=dist/jobs/maintenance.js
+      - --cpu=1
+      - --memory=512Mi
+      - --max-retries=1
+      - --task-timeout=10m
+      - --set-cloudsql-instances=${_CLOUD_SQL_INSTANCE}
+      - --set-env-vars=NODE_ENV=production,APP_ENV=${_APP_ENV},GCP_PROJECT_ID=${PROJECT_ID},FIREBASE_PROJECT_ID=${_FIREBASE_PROJECT_ID},CLOUD_SQL_INSTANCE_CONNECTION_NAME=${_CLOUD_SQL_INSTANCE},GCP_LOCATION=${_REGION},VERTEX_LOCATION=${_VERTEX_LOCATION},VERTEX_EMBEDDING_LOCATION=${_VERTEX_EMBEDDING_LOCATION},GEMINI_CHAT_MODEL=${_GEMINI_CHAT_MODEL},GEMINI_EMBEDDING_MODEL=${_GEMINI_EMBEDDING_MODEL},DB_POOL_MAX=2,PENDING_BOOKING_TTL_MINUTES=30,GCS_MEDIA_BUCKET=${_GCS_MEDIA_BUCKET},CDN_BASE_URL=${_CDN_BASE_URL},FRONTEND_URL=${_WEB_PUBLIC_URL}
+      - --set-secrets=DATABASE_URL=coop-database-url:latest,STRIPE_SECRET_KEY=coop-stripe-secret-key:latest,STRIPE_WEBHOOK_SECRET=coop-stripe-webhook-secret:latest

@@ -12,6 +12,7 @@ import {
   adCampaigns,
 } from "../db/schema.js";
 import { dispatchBookingConfirmedAutomation } from "../services/messaging.service.js";
+import { pushConfirmedBookingToOwnerRez } from "../services/ownerrez.service.js";
 
 const router = Router();
 
@@ -192,6 +193,7 @@ async function handleBookingPaymentSucceeded(paymentIntent: Stripe.PaymentIntent
   });
 
   void dispatchBookingConfirmedAutomation(bookingId).catch(() => {});
+  void pushConfirmedBookingToOwnerRez(bookingId).catch(() => {});
 }
 
 async function handleBookingPaymentFailed(paymentIntent: Stripe.PaymentIntent) {

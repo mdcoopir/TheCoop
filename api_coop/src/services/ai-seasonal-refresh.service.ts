@@ -340,7 +340,10 @@ export async function refreshDueAiSeasonalRates(options?: {
     results: [],
   };
 
-  const conditions = [eq(properties.status, "ACTIVE")];
+  const conditions = [
+    eq(properties.status, "ACTIVE"),
+    sql`COALESCE(${properties.managementMode}, 'VMP') <> 'OWNERREZ'`,
+  ];
   if (options?.propertyId) {
     conditions.push(eq(propertyRateOverrides.propertyId, options.propertyId));
   }

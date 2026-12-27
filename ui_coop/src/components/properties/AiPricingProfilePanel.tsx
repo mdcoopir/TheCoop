@@ -250,7 +250,7 @@ export default function AiPricingProfilePanel(props: AiPricingProfilePanelProps)
                 <div class="flex flex-wrap gap-1">
                   {(
                     [
-                      { id: "PREMIUM", label: "Early-Bird +10%" },
+                      { id: "PREMIUM", label: "Hold Premium (+10%)" },
                       { id: "STANDARD", label: "Standard Rate" },
                     ] as Array<{ id: FarOutMode; label: string }>
                   ).map((opt) => (

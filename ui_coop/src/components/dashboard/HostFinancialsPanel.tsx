@@ -17,6 +17,7 @@ import {
 import { useAuth } from "~/lib/auth-context";
 import { formatUsd } from "~/lib/platform-pricing";
 import { formatUsDate } from "~/lib/date-format";
+import DateInput from "~/components/forms/DateInput";
 import { ActionLabel } from "~/components/ui/ActionLabel";
 import { createActionFeedback } from "~/lib/action-feedback";
 
@@ -693,30 +694,32 @@ export default function HostFinancialsPanel() {
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
-              <label class="flex items-center gap-1.5 text-xs">
+              <div class="flex items-center gap-1.5 text-xs">
                 <span class="opacity-70 font-medium">From</span>
-                <input
-                  type="date"
-                  class="input input-bordered input-xs"
+                <DateInput
+                  size="xs"
+                  ariaLabel="From date"
+                  class="w-36"
                   value={startDate()}
-                  onInput={(e) => {
+                  onChange={(next) => {
                     setActivePreset("CUSTOM");
-                    setStartDate(e.currentTarget.value);
+                    setStartDate(next);
                   }}
                 />
-              </label>
-              <label class="flex items-center gap-1.5 text-xs">
+              </div>
+              <div class="flex items-center gap-1.5 text-xs">
                 <span class="opacity-70 font-medium">To</span>
-                <input
-                  type="date"
-                  class="input input-bordered input-xs"
+                <DateInput
+                  size="xs"
+                  ariaLabel="To date"
+                  class="w-36"
                   value={endDate()}
-                  onInput={(e) => {
+                  onChange={(next) => {
                     setActivePreset("CUSTOM");
-                    setEndDate(e.currentTarget.value);
+                    setEndDate(next);
                   }}
                 />
-              </label>
+              </div>
               <select
                 aria-label="Filter by property"
                 class="select select-bordered select-xs min-w-[180px]"

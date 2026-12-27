@@ -22,6 +22,7 @@ import type {
   EffectiveUserExperiences,
   RecommendedUserExperiences,
 } from "./vacation-experiences";
+import type { CommunicationPreferenceChannel } from "./communication-preferences";
 
 export interface CoopUserProfile {
   id: string;
@@ -61,6 +62,10 @@ export interface CoopUserProfile {
   defaultCancellationPolicy?: "FLEXIBLE" | "MODERATE" | "STRICT" | null;
   emailNotificationsEnabled?: boolean;
   smsNotificationsEnabled?: boolean;
+  communicationPreferences?: CommunicationPreferenceChannel[];
+  communicationPreferenceNote?: string | null;
+  defaultManagementMode?: "VMP" | "OWNERREZ";
+  ownerrezConnected?: boolean;
 }
 
 export interface ImpersonationState {

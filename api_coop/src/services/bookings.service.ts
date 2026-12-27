@@ -19,6 +19,7 @@ import type { AiPricingProfile } from "./ai-pricing-profile.js";
 import { queryCoopMarketPulse } from "./market-pulse.service.js";
 import { isPayPalPaymentRef } from "./paypal.service.js";
 import { dispatchBookingConfirmedAutomation } from "./messaging.service.js";
+import { pushConfirmedBookingToOwnerRez } from "./ownerrez.service.js";
 import { calculateBookingTaxLineItems } from "./host-financials.service.js";
 import {
   calculateStayPricingWithRules,
@@ -78,6 +79,7 @@ export async function createPendingBooking(input: CreateBookingInput) {
       status: properties.status,
       airbnbIcalUrl: properties.airbnbIcalUrl,
       vrboIcalUrl: properties.vrboIcalUrl,
+      ownerrezIcalUrl: properties.ownerrezIcalUrl,
     })
     .from(properties)
     .where(eq(properties.id, input.propertyId))
@@ -87,11 +89,12 @@ export async function createPendingBooking(input: CreateBookingInput) {
     throw Object.assign(new Error("Property is not available for booking"), { statusCode: 404 });
   }
 
-  if (precheckProp.airbnbIcalUrl || precheckProp.vrboIcalUrl) {
+  if (precheckProp.airbnbIcalUrl || precheckProp.vrboIcalUrl || precheckProp.ownerrezIcalUrl) {
     await verifyExternalAvailabilityBeforeBooking({
       propertyId: precheckProp.id,
       airbnbIcalUrl: precheckProp.airbnbIcalUrl,
       vrboIcalUrl: precheckProp.vrboIcalUrl,
+      ownerrezIcalUrl: precheckProp.ownerrezIcalUrl,
       checkIn: input.checkIn,
       checkOut: input.checkOut,
     });
@@ -690,8 +693,9 @@ export async function confirmBookingPayment(input: {
     }
   });
 
-  // Fire BOOKING_CONFIRMED automated host message asynchronously (non-blocking)
+  // Fire BOOKING_CONFIRMED automated host message & OwnerRez booking push asynchronously
   void dispatchBookingConfirmedAutomation(existing.id).catch(() => {});
+  void pushConfirmedBookingToOwnerRez(existing.id).catch(() => {});
 
   return {
     bookingId: existing.id,

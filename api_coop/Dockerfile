@@ -5,13 +5,13 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 
-# Stage 2: Typecheck, test, and build TypeScript Express API
+# Stage 2: Typecheck + compile (tsc) and run unit tests (avoids duplicate tsc pass)
 FROM deps AS builder
 
 COPY tsconfig.json ./
 COPY src ./src
 COPY tests ./tests
-RUN npm run typecheck && npm test && npm run build
+RUN npm run build && npm test
 
 # Stage 3: Minimal Production Runtime
 FROM node:24-slim AS runner

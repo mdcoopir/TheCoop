@@ -698,6 +698,17 @@ export default function NewPropertyPage() {
   const [selectedExperiences, setSelectedExperiences] = createSignal<string[]>([]);
   const [airbnbIcalUrl, setAirbnbIcalUrl] = createSignal("");
   const [vrboIcalUrl, setVrboIcalUrl] = createSignal("");
+  const [managementMode, setManagementMode] = createSignal<"VMP" | "OWNERREZ">("VMP");
+  const [ownerrezIcalUrl, setOwnerrezIcalUrl] = createSignal("");
+
+  createEffect(
+    () => user()?.defaultManagementMode,
+    (defaultMode) => {
+      if (defaultMode === "OWNERREZ") {
+        setManagementMode("OWNERREZ");
+      }
+    }
+  );
 
   type DraftPhotoItem =
     | {
@@ -1221,6 +1232,9 @@ export default function NewPropertyPage() {
           vacationExperiences: selectedExperiences(),
           airbnbIcalUrl: airbnbIcalUrl().trim() || null,
           vrboIcalUrl: vrboIcalUrl().trim() || null,
+          managementMode: managementMode(),
+          ownerrezIcalUrl:
+            managementMode() === "OWNERREZ" ? ownerrezIcalUrl().trim() || null : null,
         }),
       });
 
@@ -2602,6 +2616,62 @@ export default function NewPropertyPage() {
                   }}
                 </For>
               </div>
+            </section>
+
+            {/* PROPERTY MANAGEMENT MODE (VMP vs OWNERREZ) */}
+            <section class="card bg-base-100 border border-base-300 shadow-sm p-5 space-y-3">
+              <div>
+                <h2 class="font-bold text-base">Property Management Mode (VMP vs. OwnerRez)</h2>
+                <p class="text-xs opacity-70 mt-0.5">
+                  Choose whether VMP manages automated messages &amp; pricing rules for this
+                  property, or let OwnerRez manage operations while guests still book &amp; pay on
+                  VMP.
+                </p>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setManagementMode("VMP")}
+                  class={`text-left rounded-box border p-3 transition cursor-pointer ${
+                    managementMode() === "VMP"
+                      ? "border-primary bg-primary/10 ring-1 ring-primary"
+                      : "border-base-300 hover:border-primary/40"
+                  }`}
+                >
+                  <div class="font-semibold text-xs">VMP Built-In Management</div>
+                  <div class="text-[11px] opacity-75 mt-0.5">
+                    Use VMP calendar, AI pricing, and automated guest messages.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setManagementMode("OWNERREZ")}
+                  class={`text-left rounded-box border p-3 transition cursor-pointer ${
+                    managementMode() === "OWNERREZ"
+                      ? "border-secondary bg-secondary/10 ring-1 ring-secondary"
+                      : "border-base-300 hover:border-secondary/40"
+                  }`}
+                >
+                  <div class="font-semibold text-xs">OwnerRez Property Management</div>
+                  <div class="text-[11px] opacity-75 mt-0.5">
+                    Sync dates with OwnerRez &amp; pause VMP auto-messages/AI rate refreshes.
+                  </div>
+                </button>
+              </div>
+              <Show when={managementMode() === "OWNERREZ"}>
+                <label class="form-control">
+                  <span class="label-text text-xs font-semibold mb-1">
+                    OwnerRez iCal URL (Optional — can also connect OAuth in Host Dashboard → PMS &amp; OwnerRez)
+                  </span>
+                  <input
+                    type="text"
+                    placeholder="https://app.ownerrez.com/feeds/ical/..."
+                    class="input input-bordered input-sm w-full"
+                    value={ownerrezIcalUrl()}
+                    onInput={(e) => setOwnerrezIcalUrl(e.currentTarget.value)}
+                  />
+                </label>
+              </Show>
             </section>
 
             {/* EXTERNAL CALENDAR SYNC (AIRBNB & VRBO ICAL) */}

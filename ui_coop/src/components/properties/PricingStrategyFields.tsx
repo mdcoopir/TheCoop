@@ -13,6 +13,7 @@ import {
 import AnchoredHostPlusCallout from "~/components/membership/AnchoredHostPlusCallout";
 import AiPricingProfilePanel from "~/components/properties/AiPricingProfilePanel";
 import { formatUsDate } from "~/lib/date-format";
+import DateInput from "~/components/forms/DateInput";
 import {
   DEFAULT_AI_PRICING_PROFILE,
   PRICING_STRATEGY_OPTIONS,
@@ -1404,25 +1405,26 @@ export default function PricingStrategyFields(props: PricingStrategyFieldsProps)
                 />
               </label>
 
-              <label class="form-control">
+              <div class="form-control">
                 <span class="label-text text-[11px] font-semibold mb-0.5">Start Date</span>
-                <input
-                  type="date"
-                  class="input input-bordered input-xs w-full"
+                <DateInput
+                  size="xs"
+                  ariaLabel="Season start date"
                   value={ovStart()}
-                  onInput={(e) => setOvStart(e.currentTarget.value)}
+                  onChange={setOvStart}
                 />
-              </label>
+              </div>
 
-              <label class="form-control">
+              <div class="form-control">
                 <span class="label-text text-[11px] font-semibold mb-0.5">End Date</span>
-                <input
-                  type="date"
-                  class="input input-bordered input-xs w-full"
+                <DateInput
+                  size="xs"
+                  align="right"
+                  ariaLabel="Season end date"
                   value={ovEnd()}
-                  onInput={(e) => setOvEnd(e.currentTarget.value)}
+                  onChange={setOvEnd}
                 />
-              </label>
+              </div>
 
               <Show
                 when={ovPricingMode() === "FIXED"}

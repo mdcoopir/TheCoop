@@ -1,6 +1,7 @@
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
 import { pool } from "./db/index.js";
+import { closeMessagingRealtimeBroker } from "./services/messaging-realtime.service.js";
 
 const app = createApp();
 
@@ -13,9 +14,11 @@ const server = app.listen(env.PORT, () => {
 
 const shutdown = (signal: NodeJS.Signals) => {
   console.log(`Received ${signal}, shutting down Coop API...`);
-  server.close(() => {
-    void pool.end().finally(() => {
-      process.exit(0);
+  void closeMessagingRealtimeBroker().finally(() => {
+    server.close(() => {
+      void pool.end().finally(() => {
+        process.exit(0);
+      });
     });
   });
 };

@@ -12,8 +12,10 @@ if (env.CLOUD_SQL_INSTANCE_CONNECTION_NAME) {
   databaseUrl.searchParams.set("sslmode", "disable");
 }
 
+export const databaseConnectionString = databaseUrl.toString();
+
 export const pool = new Pool({
-  connectionString: databaseUrl.toString(),
+  connectionString: databaseConnectionString,
   max: env.DB_POOL_MAX, // Sized for Cloud Run max-instances vs Cloud SQL connection limits
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 10_000,

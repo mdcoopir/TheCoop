@@ -11,7 +11,11 @@ import {
 } from "@lucide/solid";
 import { useAuth } from "~/lib/auth-context";
 import { formatUsd, loadPlatformPricing } from "~/lib/platform-pricing";
-import { formatUsDate } from "~/lib/date-format";
+import {
+  formatUsDate,
+  parseIsoYearMonth,
+  parseUserDateInput,
+} from "~/lib/date-format";
 import { ActionLabel } from "~/components/ui/ActionLabel";
 import { createActionFeedback } from "~/lib/action-feedback";
 import PlusSavingsPromo from "~/components/membership/PlusSavingsPromo";
@@ -100,7 +104,18 @@ export default function BookingCalendar(props: BookingCalendarProps) {
   const [viewMonth, setViewMonth] = createSignal(today.getMonth());
   const [checkIn, setCheckIn] = createSignal<string | null>(null);
   const [checkOut, setCheckOut] = createSignal<string | null>(null);
+  const [checkInDraft, setCheckInDraft] = createSignal<string | null>(null);
+  const [checkOutDraft, setCheckOutDraft] = createSignal<string | null>(null);
   const [guestCount, setGuestCount] = createSignal(1);
+  let checkInInputEl: HTMLInputElement | undefined;
+  let checkOutInputEl: HTMLInputElement | undefined;
+
+  const displayedCheckIn = createMemo(
+    () => checkInDraft() ?? (checkIn() ? formatUsDate(checkIn()) : "")
+  );
+  const displayedCheckOut = createMemo(
+    () => checkOutDraft() ?? (checkOut() ? formatUsDate(checkOut()) : "")
+  );
   const [submitting, setSubmitting] = createSignal(false);
   const [dryRunStep, setDryRunStep] = createSignal<"idle" | "checkout" | "confirmed">("idle");
   const actionFb = createActionFeedback();
@@ -308,9 +323,134 @@ export default function BookingCalendar(props: BookingCalendarProps) {
     }
   };
 
+  const jumpCalendarToIso = (iso: string) => {
+    const parsed = parseIsoYearMonth(iso);
+    if (
+      parsed &&
+      (parsed.year > today.getFullYear() ||
+        (parsed.year === today.getFullYear() && parsed.month >= today.getMonth()))
+    ) {
+      setViewYear(parsed.year);
+      setViewMonth(parsed.month);
+    }
+  };
+
+  const applyTypedCheckIn = (raw: string, onCommit: boolean): boolean => {
+    setDryRunStep("idle");
+    const parsed = parseUserDateInput(raw, onCommit);
+
+    if (parsed.kind === "empty") {
+      setErrorMsg(null);
+      if (onCommit) setCheckInDraft(null);
+      setCheckIn(null);
+      return true;
+    }
+
+    if (parsed.kind === "incomplete") {
+      setErrorMsg(null);
+      return false;
+    }
+
+    if (parsed.kind === "invalid") {
+      setErrorMsg(parsed.message);
+      return false;
+    }
+
+    if (parsed.iso < todayIso) {
+      setErrorMsg("Check-in date cannot be in the past.");
+      return false;
+    }
+
+    if (isNightBlocked(parsed.iso)) {
+      setErrorMsg(`${formatUsDate(parsed.iso)} is unavailable. Please choose an open check-in date.`);
+      return false;
+    }
+
+    const inRest = getDateRestriction(parsed.iso);
+    if (inRest.noCheckIn) {
+      const labelSuffix = inRest.labels.length > 0 ? ` (${inRest.labels.join(", ")})` : "";
+      setErrorMsg(
+        `Check-in is not allowed on ${formatUsDate(parsed.iso)}${labelSuffix}. You can still stay through this date by checking in earlier.`
+      );
+      return false;
+    }
+
+    setErrorMsg(null);
+    setCheckIn(parsed.iso);
+    const currentOut = checkOut();
+    if (currentOut && (currentOut <= parsed.iso || !isRangeClear(parsed.iso, currentOut))) {
+      setCheckOut(null);
+      setCheckOutDraft(null);
+    }
+    jumpCalendarToIso(parsed.iso);
+    if (onCommit) {
+      setCheckInDraft(null);
+      if (checkInInputEl) checkInInputEl.value = formatUsDate(parsed.iso);
+    }
+    return true;
+  };
+
+  const applyTypedCheckOut = (raw: string, onCommit: boolean): boolean => {
+    setDryRunStep("idle");
+    const parsed = parseUserDateInput(raw, onCommit);
+
+    if (parsed.kind === "empty") {
+      setErrorMsg(null);
+      if (onCommit) setCheckOutDraft(null);
+      setCheckOut(null);
+      return true;
+    }
+
+    if (parsed.kind === "incomplete") {
+      setErrorMsg(null);
+      return false;
+    }
+
+    if (parsed.kind === "invalid") {
+      setErrorMsg(parsed.message);
+      return false;
+    }
+
+    if (parsed.iso < todayIso) {
+      setErrorMsg("Check-out date cannot be in the past.");
+      return false;
+    }
+
+    const currentIn = checkIn();
+    if (currentIn && parsed.iso <= currentIn) {
+      setErrorMsg("Check-out must be after check-in.");
+      return false;
+    }
+
+    if (currentIn && !isRangeClear(currentIn, parsed.iso)) {
+      setErrorMsg("Your selected dates overlap an unavailable date. Please choose another range.");
+      return false;
+    }
+
+    const outRest = getDateRestriction(parsed.iso);
+    if (outRest.noCheckOut) {
+      const labelSuffix = outRest.labels.length > 0 ? ` (${outRest.labels.join(", ")})` : "";
+      setErrorMsg(
+        `Check-out is not allowed on ${formatUsDate(parsed.iso)}${labelSuffix}. Please pick an earlier or later check-out date.`
+      );
+      return false;
+    }
+
+    setErrorMsg(null);
+    setCheckOut(parsed.iso);
+    jumpCalendarToIso(currentIn || parsed.iso);
+    if (onCommit) {
+      setCheckOutDraft(null);
+      if (checkOutInputEl) checkOutInputEl.value = formatUsDate(parsed.iso);
+    }
+    return true;
+  };
+
   const handleDateClick = (iso: string) => {
     setErrorMsg(null);
     setDryRunStep("idle");
+    setCheckInDraft(null);
+    setCheckOutDraft(null);
     const currentIn = checkIn();
     const currentOut = checkOut();
 
@@ -520,13 +660,77 @@ export default function BookingCalendar(props: BookingCalendarProps) {
 
         {/* Selected Dates & Guests Box */}
         <div class="grid grid-cols-2 border border-base-300 rounded-box overflow-hidden text-xs">
-          <div class="p-2.5 border-r border-base-300">
+          <div class="p-2.5 border-r border-base-300 focus-within:bg-primary/5 transition">
             <div class="font-bold uppercase opacity-60">Check-In</div>
-            <div class="text-sm font-medium mt-0.5">{checkIn() ? formatUsDate(checkIn()) : "Add date"}</div>
+            <input
+              ref={(el) => {
+                checkInInputEl = el;
+              }}
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              aria-label="Check-in date"
+              placeholder="MM-DD-YYYY"
+              value={displayedCheckIn()}
+              onInput={(e) => {
+                const raw = e.currentTarget.value;
+                setCheckInDraft(raw);
+                applyTypedCheckIn(raw, false);
+              }}
+              onBlur={(e) => {
+                const raw = e.currentTarget.value;
+                const formatted = checkIn() ? formatUsDate(checkIn()) : "";
+                if (raw !== formatted || checkInDraft() !== null) {
+                  applyTypedCheckIn(raw, true);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                const raw = e.currentTarget.value;
+                const ok = applyTypedCheckIn(raw, true);
+                if (ok && raw.trim() && !checkOut()) {
+                  checkOutInputEl?.focus();
+                }
+              }}
+              class="w-full min-w-0 text-sm font-medium mt-0.5 bg-transparent outline-none text-base-content placeholder:font-normal placeholder:opacity-55"
+            />
           </div>
-          <div class="p-2.5">
+          <div class="p-2.5 focus-within:bg-primary/5 transition">
             <div class="font-bold uppercase opacity-60">Check-Out</div>
-            <div class="text-sm font-medium mt-0.5">{checkOut() ? formatUsDate(checkOut()) : "Add date"}</div>
+            <input
+              ref={(el) => {
+                checkOutInputEl = el;
+              }}
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              aria-label="Check-out date"
+              placeholder="MM-DD-YYYY"
+              value={displayedCheckOut()}
+              onInput={(e) => {
+                const raw = e.currentTarget.value;
+                setCheckOutDraft(raw);
+                applyTypedCheckOut(raw, false);
+              }}
+              onBlur={(e) => {
+                const raw = e.currentTarget.value;
+                const formatted = checkOut() ? formatUsDate(checkOut()) : "";
+                if (raw !== formatted || checkOutDraft() !== null) {
+                  applyTypedCheckOut(raw, true);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                const raw = e.currentTarget.value;
+                const ok = applyTypedCheckOut(raw, true);
+                if (ok && raw.trim() && !checkIn()) {
+                  checkInInputEl?.focus();
+                }
+              }}
+              class="w-full min-w-0 text-sm font-medium mt-0.5 bg-transparent outline-none text-base-content placeholder:font-normal placeholder:opacity-55"
+            />
           </div>
           <div class="col-span-2 p-2.5 border-t border-base-300 flex items-center justify-between">
             <div>
@@ -930,6 +1134,8 @@ export default function BookingCalendar(props: BookingCalendarProps) {
                       setDryRunStep("idle");
                       setCheckIn(null);
                       setCheckOut(null);
+                      setCheckInDraft(null);
+                      setCheckOutDraft(null);
                       setErrorMsg(null);
                     }}
                   >

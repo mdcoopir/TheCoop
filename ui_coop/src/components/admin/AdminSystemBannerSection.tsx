@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { AlertTriangle, CalendarClock, Megaphone, PartyPopper, Pencil, Plus, Sparkles, Trash2 } from "@lucide/solid";
 import { getApiBaseUrl } from "~/lib/api-config";
+import DateInput from "~/components/forms/DateInput";
 import { ActionLabel } from "~/components/ui/ActionLabel";
 import { createActionFeedback } from "~/lib/action-feedback";
 import {
@@ -426,17 +427,39 @@ export default function AdminSystemBannerSection(props: AdminSystemBannerSection
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-          <label class="form-control">
+          <div class="form-control">
             <span class="label-text text-xs font-semibold mb-1 flex items-center gap-1.5">
               <CalendarClock class="w-3.5 h-3.5 opacity-75" />
               Start Date &amp; Time (optional — blank starts immediately)
             </span>
             <div class="flex items-center gap-1.5">
+              <DateInput
+                size="sm"
+                ariaLabel="Start Date"
+                class="flex-1 min-w-0"
+                value={startsAtLocal() ? startsAtLocal().slice(0, 10) : ""}
+                onChange={(nextDate) => {
+                  if (!nextDate) {
+                    setStartsAtLocal("");
+                    return;
+                  }
+                  const time = startsAtLocal().includes("T")
+                    ? startsAtLocal().slice(11, 16) || "00:00"
+                    : "00:00";
+                  setStartsAtLocal(`${nextDate}T${time}`);
+                }}
+              />
               <input
-                type="datetime-local"
-                class="input input-bordered input-sm w-full"
-                value={startsAtLocal()}
-                onInput={(e) => setStartsAtLocal(e.currentTarget.value)}
+                type="time"
+                aria-label="Start Time"
+                class="input input-bordered input-sm w-28 shrink-0"
+                disabled={!startsAtLocal()}
+                value={startsAtLocal().includes("T") ? startsAtLocal().slice(11, 16) : ""}
+                onInput={(e) => {
+                  const datePart = startsAtLocal().slice(0, 10);
+                  if (!datePart) return;
+                  setStartsAtLocal(`${datePart}T${e.currentTarget.value || "00:00"}`);
+                }}
               />
               <Show when={startsAtLocal()}>
                 <button
@@ -448,19 +471,42 @@ export default function AdminSystemBannerSection(props: AdminSystemBannerSection
                 </button>
               </Show>
             </div>
-          </label>
+          </div>
 
-          <label class="form-control">
+          <div class="form-control">
             <span class="label-text text-xs font-semibold mb-1 flex items-center gap-1.5">
               <CalendarClock class="w-3.5 h-3.5 opacity-75" />
               End Date &amp; Time (optional — blank never expires)
             </span>
             <div class="flex items-center gap-1.5">
+              <DateInput
+                size="sm"
+                align="right"
+                ariaLabel="End Date"
+                class="flex-1 min-w-0"
+                value={endsAtLocal() ? endsAtLocal().slice(0, 10) : ""}
+                onChange={(nextDate) => {
+                  if (!nextDate) {
+                    setEndsAtLocal("");
+                    return;
+                  }
+                  const time = endsAtLocal().includes("T")
+                    ? endsAtLocal().slice(11, 16) || "23:59"
+                    : "23:59";
+                  setEndsAtLocal(`${nextDate}T${time}`);
+                }}
+              />
               <input
-                type="datetime-local"
-                class="input input-bordered input-sm w-full"
-                value={endsAtLocal()}
-                onInput={(e) => setEndsAtLocal(e.currentTarget.value)}
+                type="time"
+                aria-label="End Time"
+                class="input input-bordered input-sm w-28 shrink-0"
+                disabled={!endsAtLocal()}
+                value={endsAtLocal().includes("T") ? endsAtLocal().slice(11, 16) : ""}
+                onInput={(e) => {
+                  const datePart = endsAtLocal().slice(0, 10);
+                  if (!datePart) return;
+                  setEndsAtLocal(`${datePart}T${e.currentTarget.value || "23:59"}`);
+                }}
               />
               <Show when={endsAtLocal()}>
                 <button
@@ -472,7 +518,7 @@ export default function AdminSystemBannerSection(props: AdminSystemBannerSection
                 </button>
               </Show>
             </div>
-          </label>
+          </div>
         </div>
 
         {/* Live Pre-Save Warning When > 3 Messages Would Overlap */}

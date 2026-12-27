@@ -7,6 +7,12 @@ import { adCampaigns, platformPricing } from "../db/schema.js";
 import { stripe } from "../lib/stripe.js";
 import { resolveEffectivePricingForEmail } from "../services/user-pricing.service.js";
 import {
+  buildPg13RejectionPayload,
+  deleteRejectedGcsObjectBestEffort,
+  verifyImageUrlPg13,
+  verifyTextPg13,
+} from "../services/content-moderation.service.js";
+import {
   requireAuth,
   requireRole,
   type AuthenticatedRequest,
@@ -372,9 +378,29 @@ router.patch(
         updatedAt: new Date(),
       };
 
-      if (body.title !== undefined) updateValues.title = body.title;
+      if (body.title !== undefined) {
+        const titleCheck = await verifyTextPg13(body.title, { context: "ad campaign title" });
+        if (!titleCheck.allowed) {
+          return res.status(422).json(buildPg13RejectionPayload("ad campaign", titleCheck));
+        }
+        updateValues.title = body.title;
+      }
       if (body.targetUrl !== undefined) updateValues.targetUrl = body.targetUrl;
-      if (body.imageUrl !== undefined) updateValues.imageUrl = body.imageUrl;
+      if (body.imageUrl !== undefined) {
+        if (body.imageUrl !== existing.imageUrl) {
+          const bannerCheck = await verifyImageUrlPg13({
+            imageUrl: body.imageUrl,
+            context: "ad banner image",
+          });
+          if (!bannerCheck.allowed) {
+            await deleteRejectedGcsObjectBestEffort(body.imageUrl);
+            return res
+              .status(422)
+              .json(buildPg13RejectionPayload("ad banner image", bannerCheck));
+          }
+        }
+        updateValues.imageUrl = body.imageUrl;
+      }
 
       let clientSecret: string | null = null;
       let nextAmountCents = existing.amountPaidCents;

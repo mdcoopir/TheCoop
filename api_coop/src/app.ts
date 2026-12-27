@@ -24,6 +24,7 @@ import cancellationPoliciesRouter from "./routes/cancellation-policies.routes.js
 import experiencesRouter from "./routes/experiences.routes.js";
 import messagesRouter from "./routes/messages.routes.js";
 import financialsRouter from "./routes/financials.routes.js";
+import ownerrezRouter from "./routes/ownerrez.routes.js";
 
 export function createApp() {
   const app = express();
@@ -89,6 +90,7 @@ export function createApp() {
   app.use("/api/bookings", bookingsRouter);
   app.use("/api/messages", messagesRouter);
   app.use("/api/financials", financialsRouter);
+  app.use("/api/integrations/ownerrez", ownerrezRouter);
   app.use("/api/ai", aiRouter);
 
   app.use(errorHandler);

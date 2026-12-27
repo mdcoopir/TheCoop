@@ -13,6 +13,7 @@ import {
 } from "@lucide/solid";
 import { getApiBaseUrl } from "~/lib/api-config";
 import { useAuth } from "~/lib/auth-context";
+import { MESSAGES_UPDATED_EVENT } from "~/lib/messaging-stream";
 import ImpersonateUserModal from "~/components/layout/ImpersonateUserModal";
 
 export default function Navbar() {
@@ -52,10 +53,17 @@ export default function Navbar() {
                 }
             };
             void fetchUnread();
+            const handleRefresh = () => {
+                void fetchUnread();
+            };
+            window.addEventListener(MESSAGES_UPDATED_EVENT, handleRefresh);
             const intervalId = window.setInterval(() => {
                 void fetchUnread();
             }, 60_000);
-            return () => window.clearInterval(intervalId);
+            return () => {
+                window.removeEventListener(MESSAGES_UPDATED_EVENT, handleRefresh);
+                window.clearInterval(intervalId);
+            };
         }
     );
 

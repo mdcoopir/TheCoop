@@ -18,7 +18,9 @@ import MockExternalBookingSimulator, {
   type MockSimulatorProperty,
 } from "~/components/properties/MockExternalBookingSimulator";
 import AdminDiscountsAndGroupsSection from "~/components/admin/AdminDiscountsAndGroupsSection";
+import AdminFinanceSection from "~/components/admin/AdminFinanceSection";
 import AdminSystemBannerSection from "~/components/admin/AdminSystemBannerSection";
+import AdminTaxSection from "~/components/admin/AdminTaxSection";
 import AdminUsersRolesSection from "~/components/admin/AdminUsersRolesSection";
 import AdminConsoleTabs, {
   type AdminConsoleTabKey,
@@ -182,6 +184,8 @@ function resolveInitialAdminTab(queryTab?: string | string[]): AdminConsoleTabKe
   const raw = typeof queryTab === "string" ? queryTab : "";
   if (
     raw === "pricing" ||
+    raw === "finance" ||
+    raw === "tax" ||
     raw === "discounts" ||
     raw === "banners" ||
     raw === "policies" ||
@@ -653,7 +657,8 @@ export default function AdminDashboardPage() {
             <ShieldCheck class="w-6 h-6 text-primary" /> Platform Admin Console
           </h1>
           <p class="text-sm opacity-75">
-            Review paid ad creatives and manage Vertex AI RAG knowledge base embeddings.
+            Manage platform pricing, finance &amp; tax reporting, users, ad moderation, and AI
+            knowledge base embeddings.
           </p>
         </div>
       </div>
@@ -718,6 +723,17 @@ export default function AdminDashboardPage() {
               knowledgeDocsCount={knowledgeDocs().length}
               showTestTools={mockCalendarTargets().length > 0}
             />
+
+            <Show when={activeTab() === "finance"}>
+              <AdminFinanceSection
+                getIdToken={getIdToken}
+                onOpenTaxTab={() => handleSelectTab("tax")}
+              />
+            </Show>
+
+            <Show when={activeTab() === "tax"}>
+              <AdminTaxSection getIdToken={getIdToken} />
+            </Show>
 
             <Show when={activeTab() === "users"}>
               <AdminUsersRolesSection getIdToken={getIdToken} />
