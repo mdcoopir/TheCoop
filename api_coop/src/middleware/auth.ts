@@ -96,6 +96,8 @@ function mapRawUserRow(row: Record<string, unknown>): typeof users.$inferSelect 
     ownerrezRefreshToken: (row.ownerrez_refresh_token as string | null | undefined) ?? null,
     ownerrezTokenExpiresAt: toNullableDate(row.ownerrez_token_expires_at),
     ownerrezConnectedAt: toNullableDate(row.ownerrez_connected_at),
+    pricelabsUserToken: (row.pricelabs_user_token as string | null | undefined) ?? null,
+    pricelabsConnectedAt: toNullableDate(row.pricelabs_connected_at),
     createdAt: toNullableDate(row.created_at) ?? new Date(),
     updatedAt: toNullableDate(row.updated_at) ?? new Date(),
   };

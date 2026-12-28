@@ -58,6 +58,12 @@ const envSchema = z.object({
   OWNERREZ_WEBHOOK_SECRET: z.string().trim().min(1).optional(),
   OWNERREZ_API_BASE_URL: z.httpUrl().default("https://api.ownerrez.com/v2"),
   OWNERREZ_OAUTH_BASE_URL: z.httpUrl().default("https://app.ownerrez.com/oauth"),
+  // Optional PriceLabs RM Partner API credentials
+  PRICELABS_API_TOKEN: z.string().trim().min(1).optional(),
+  PRICELABS_WEBHOOK_SECRET: z.string().trim().min(1).optional(),
+  PRICELABS_API_BASE_URL: z.httpUrl().default("https://api.pricelabs.co/v1"),
+  // Public canonical web domain for SEO sitemaps, robots.txt & OpenGraph tags
+  PUBLIC_WEB_URL: z.httpUrl().default("https://vacationsmarketplace.com"),
   // Legal/antitrust safety gate: keep cross-host occupancy pooling OFF by default until counsel signs off.
   // Anonymized guest search demand and public/licensed external providers still run independently.
   ENABLE_CROSS_HOST_MARKET_PULSE: z

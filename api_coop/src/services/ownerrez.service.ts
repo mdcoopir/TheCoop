@@ -8,8 +8,14 @@ export interface OwnerRezRemoteProperty {
   id: string;
   name: string;
   address: string | null;
+  addressLine2: string | null;
   city: string | null;
   state: string | null;
+  postalCode: string | null;
+  countryCode: string | null;
+  lat: number | null;
+  lng: number | null;
+  propertyType: string | null;
   bedrooms: number | null;
   bathrooms: number | null;
   maxGuests: number | null;
@@ -24,7 +30,23 @@ export interface OwnerRezSyncResult {
   warnings: string[];
 }
 
-const OWNERREZ_USER_AGENT = "VacationMarketplace/1.0 (+https://vacationmarketplace.app)";
+export interface OwnerRezRateSyncResult {
+  propertyId: string;
+  ratesImported: number;
+  syncedAt: string;
+  warnings: string[];
+}
+
+export interface OwnerRezImportResult {
+  propertyId: string;
+  title: string;
+  photosImported: number;
+  calendarBlocksImported: number;
+  ratesImported: number;
+  warnings: string[];
+}
+
+const OWNERREZ_USER_AGENT = "VacationMarketplace/1.0 (+https://vacationsmarketplace.com)";
 const OWNERREZ_API_TIMEOUT_MS = 10_000;
 const OAUTH_STATE_TTL_MS = 15 * 60 * 1000;
 const ALLOWED_OWNERREZ_ICAL_HOSTS = ["ownerrez.com", "orez.io"] as const;
@@ -452,6 +474,8 @@ export async function fetchOwnerRezPropertiesForHost(
     .filter((item) => item.id != null)
     .map((item) => {
       const addr = (item.address as Record<string, unknown> | undefined) ?? {};
+      const rawLat = typeof addr.latitude === "number" ? addr.latitude : typeof item.latitude === "number" ? item.latitude : null;
+      const rawLng = typeof addr.longitude === "number" ? addr.longitude : typeof item.longitude === "number" ? item.longitude : null;
       return {
         id: String(item.id),
         name:
@@ -459,14 +483,603 @@ export async function fetchOwnerRezPropertiesForHost(
             ? item.name.trim()
             : `OwnerRez Property #${item.id}`,
         address: typeof addr.street1 === "string" ? addr.street1 : null,
+        addressLine2: typeof addr.street2 === "string" && addr.street2.trim() ? addr.street2.trim() : null,
         city: typeof addr.city === "string" ? addr.city : null,
         state: typeof addr.state === "string" ? addr.state : null,
+        postalCode: typeof addr.postal_code === "string" ? addr.postal_code : null,
+        countryCode: typeof addr.country === "string" && addr.country.length === 2 ? addr.country.toUpperCase() : "US",
+        lat: rawLat,
+        lng: rawLng,
+        propertyType: typeof item.property_type === "string" ? item.property_type : null,
         bedrooms: typeof item.bedrooms === "number" ? item.bedrooms : null,
         bathrooms: typeof item.bathrooms === "number" ? item.bathrooms : null,
         maxGuests: typeof item.max_guests === "number" ? item.max_guests : null,
         active: item.active !== false,
       };
     });
+}
+
+function normalizeOwnerRezPropertyType(raw: string | null | undefined): string {
+  const s = (raw ?? "").toLowerCase();
+  if (s.includes("condo") || s.includes("apartment")) return "condo";
+  if (s.includes("cabin") || s.includes("chalet") || s.includes("cottage")) return "cabin";
+  if (s.includes("villa")) return "villa";
+  if (s.includes("townhouse") || s.includes("townhome")) return "townhouse";
+  return "entire_home";
+}
+
+function nextIsoDay(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+export async function verifyOwnerRezOAuthAvailabilityBeforeBooking(input: {
+  propertyId: string;
+  hostId: string;
+  ownerrezPropertyId: string;
+  checkIn: string;
+  checkOut: string;
+}): Promise<{ checked: boolean; warning?: string }> {
+  const accessToken = await getValidOwnerRezAccessTokenForHost(input.hostId);
+  if (!accessToken) {
+    return { checked: false };
+  }
+
+  const { env } = await import("../config/env.js");
+  try {
+    const url = new URL(`${env.OWNERREZ_API_BASE_URL.replace(/\/+$/, "")}/bookings`);
+    url.searchParams.set("property_ids", input.ownerrezPropertyId);
+    url.searchParams.set("from", input.checkIn);
+    url.searchParams.set("to", input.checkOut);
+    url.searchParams.set("include_blocks", "true");
+    url.searchParams.set("limit", "100");
+
+    const res = await fetch(url.toString(), {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+        "User-Agent": OWNERREZ_USER_AGENT,
+      },
+      signal: AbortSignal.timeout(OWNERREZ_API_TIMEOUT_MS),
+    });
+
+    if (!res.ok) {
+      return { checked: false, warning: `OwnerRez live check returned HTTP ${res.status}` };
+    }
+
+    const data = (await res.json()) as { items?: Array<Record<string, unknown>> };
+    for (const raw of data.items ?? []) {
+      const blk = mapOwnerRezBookingToBlock(raw);
+      if (!blk) continue;
+      if (blk.startDate < input.checkOut && input.checkIn < blk.endDate) {
+        throw Object.assign(
+          new Error(
+            `Those dates are no longer available — they are already booked or blocked in OwnerRez (${blk.startDate} to ${blk.endDate}).`
+          ),
+          { statusCode: 409 }
+        );
+      }
+    }
+    return { checked: true };
+  } catch (err) {
+    if (err && typeof err === "object" && "statusCode" in err && (err as { statusCode?: number }).statusCode === 409) {
+      throw err;
+    }
+    return {
+      checked: false,
+      warning: err instanceof Error ? err.message : "OwnerRez live availability check unavailable",
+    };
+  }
+}
+
+export async function syncOwnerRezPropertyRates(
+  propertyId: string
+): Promise<OwnerRezRateSyncResult> {
+  const [{ db }, { properties, propertyRateOverrides }, { env }] = await Promise.all([
+    import("../db/index.js"),
+    import("../db/schema.js"),
+    import("../config/env.js"),
+  ]);
+
+  const now = new Date();
+  const warnings: string[] = [];
+
+  const [prop] = await db
+    .select({
+      id: properties.id,
+      hostId: properties.hostId,
+      ownerrezPropertyId: properties.ownerrezPropertyId,
+    })
+    .from(properties)
+    .where(eq(properties.id, propertyId))
+    .limit(1);
+
+  if (!prop || !prop.ownerrezPropertyId) {
+    return {
+      propertyId,
+      ratesImported: 0,
+      syncedAt: now.toISOString(),
+      warnings: ["Property is not linked to an OwnerRez property ID."],
+    };
+  }
+
+  const accessToken = await getValidOwnerRezAccessTokenForHost(prop.hostId);
+  if (!accessToken) {
+    return {
+      propertyId: prop.id,
+      ratesImported: 0,
+      syncedAt: now.toISOString(),
+      warnings: ["Connect OwnerRez via OAuth to sync daily spot rates and min-stays."],
+    };
+  }
+
+  const startIso = now.toISOString().slice(0, 10);
+  const endDate = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
+  const endIso = endDate.toISOString().slice(0, 10);
+
+  try {
+    const url = new URL(`${env.OWNERREZ_API_BASE_URL.replace(/\/+$/, "")}/spotrates`);
+    url.searchParams.set("property_ids", prop.ownerrezPropertyId);
+    url.searchParams.set("start", startIso);
+    url.searchParams.set("end", endIso);
+    url.searchParams.set("limit", "500");
+
+    const res = await fetch(url.toString(), {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+        "User-Agent": OWNERREZ_USER_AGENT,
+      },
+      signal: AbortSignal.timeout(OWNERREZ_API_TIMEOUT_MS),
+    });
+
+    if (!res.ok) {
+      warnings.push(
+        `OwnerRez spot-rates endpoint returned HTTP ${res.status} (calendar sync still succeeded).`
+      );
+      return { propertyId: prop.id, ratesImported: 0, syncedAt: now.toISOString(), warnings };
+    }
+
+    const data = (await res.json()) as { items?: Array<Record<string, unknown>> };
+    const dailyRows: Array<{ date: string; cents: number; minNights: number | null }> = [];
+
+    for (const item of data.items ?? []) {
+      const dateStr = typeof item.date === "string" ? item.date.slice(0, 10) : "";
+      const rawAmount = typeof item.amount === "number" ? item.amount : Number(item.amount);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !Number.isFinite(rawAmount) || rawAmount <= 0) {
+        continue;
+      }
+      const rawMin =
+        typeof item.min_nights === "number" && item.min_nights >= 1
+          ? Math.min(365, Math.round(item.min_nights))
+          : null;
+      dailyRows.push({
+        date: dateStr,
+        cents: Math.round(rawAmount * 100),
+        minNights: rawMin,
+      });
+    }
+
+    dailyRows.sort((a, b) => a.date.localeCompare(b.date));
+
+    // Coalesce contiguous dates with identical rate & minNights into clean ranges
+    const merged: Array<{
+      startDate: string;
+      endDate: string;
+      nightlyRateCents: number;
+      minNights: number | null;
+    }> = [];
+
+    for (const row of dailyRows) {
+      const prev = merged[merged.length - 1];
+      if (
+        prev &&
+        prev.endDate === row.date &&
+        prev.nightlyRateCents === row.cents &&
+        prev.minNights === row.minNights
+      ) {
+        prev.endDate = nextIsoDay(row.date);
+      } else {
+        merged.push({
+          startDate: row.date,
+          endDate: nextIsoDay(row.date),
+          nightlyRateCents: row.cents,
+          minNights: row.minNights,
+        });
+      }
+    }
+
+    await db.transaction(async (tx) => {
+      await tx
+        .delete(propertyRateOverrides)
+        .where(
+          and(
+            eq(propertyRateOverrides.propertyId, prop.id),
+            eq(propertyRateOverrides.label, "OwnerRez Sync")
+          )
+        );
+
+      if (merged.length > 0) {
+        await tx.insert(propertyRateOverrides).values(
+          merged.map((m) => ({
+            propertyId: prop.id,
+            dateRange: `[${m.startDate},${m.endDate})`,
+            nightlyRateCents: m.nightlyRateCents,
+            label: "OwnerRez Sync",
+            minNights: m.minNights,
+            pricingMode: "FIXED",
+            adjustmentType: "DOLLARS",
+            adjustmentValue: 0,
+            repeatAnnually: false,
+          }))
+        );
+      }
+    });
+
+    return {
+      propertyId: prop.id,
+      ratesImported: dailyRows.length,
+      syncedAt: now.toISOString(),
+      warnings,
+    };
+  } catch (err) {
+    warnings.push(
+      err instanceof Error ? `OwnerRez rate sync skipped: ${err.message}` : "OwnerRez rate sync skipped."
+    );
+    return { propertyId: prop.id, ratesImported: 0, syncedAt: now.toISOString(), warnings };
+  }
+}
+
+export async function importOwnerRezPropertyAsDraft(
+  hostId: string,
+  remotePropertyId: string
+): Promise<OwnerRezImportResult> {
+  const [
+    { db },
+    { properties, propertyPhotos },
+    { env },
+    { geocodeLocation },
+    { generateIcalExportToken },
+  ] = await Promise.all([
+    import("../db/index.js"),
+    import("../db/schema.js"),
+    import("../config/env.js"),
+    import("./geocoding.js"),
+    import("./external-calendar.service.js"),
+  ]);
+
+  const accessToken = await getValidOwnerRezAccessTokenForHost(hostId);
+  if (!accessToken) {
+    throw new Error("Connect your OwnerRez account via OAuth before importing properties.");
+  }
+
+  // Prevent duplicate import of the same OwnerRez property for this host
+  const [existingLinked] = await db
+    .select({ id: properties.id, title: properties.title })
+    .from(properties)
+    .where(
+      and(
+        eq(properties.hostId, hostId),
+        eq(properties.ownerrezPropertyId, remotePropertyId)
+      )
+    )
+    .limit(1);
+
+  if (existingLinked) {
+    throw Object.assign(
+      new Error(`This OwnerRez property is already linked to "${existingLinked.title}".`),
+      { statusCode: 409 }
+    );
+  }
+
+  const apiBase = env.OWNERREZ_API_BASE_URL.replace(/\/+$/, "");
+  const propRes = await fetch(`${apiBase}/properties/${encodeURIComponent(remotePropertyId)}`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      Accept: "application/json",
+      "User-Agent": OWNERREZ_USER_AGENT,
+    },
+    signal: AbortSignal.timeout(OWNERREZ_API_TIMEOUT_MS),
+  });
+
+  if (!propRes.ok) {
+    throw new Error(`OwnerRez property lookup failed (HTTP ${propRes.status}).`);
+  }
+
+  const raw = (await propRes.json()) as Record<string, unknown>;
+  const addr = (raw.address as Record<string, unknown> | undefined) ?? {};
+  const warnings: string[] = [];
+
+  // Best-effort fetch of public listing content/photos if Listing Endpoints scope is enabled
+  let listingDescription: string | null = null;
+  let photoUrls: string[] = [];
+  try {
+    const listRes = await fetch(`${apiBase}/listings/${encodeURIComponent(remotePropertyId)}`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+        "User-Agent": OWNERREZ_USER_AGENT,
+      },
+      signal: AbortSignal.timeout(OWNERREZ_API_TIMEOUT_MS),
+    });
+    if (listRes.ok) {
+      const listData = (await listRes.json()) as Record<string, unknown>;
+      const rawDesc =
+        typeof listData.description === "string"
+          ? listData.description
+          : typeof listData.summary === "string"
+            ? listData.summary
+            : null;
+      if (rawDesc && rawDesc.trim().length >= 20) {
+        listingDescription = rawDesc.trim().slice(0, 4900);
+      }
+      const rawPhotos = Array.isArray(listData.photos) ? listData.photos : [];
+      photoUrls = rawPhotos
+        .map((p) => {
+          if (typeof p === "string") return p;
+          if (p && typeof p === "object") {
+            const obj = p as Record<string, unknown>;
+            return typeof obj.url === "string"
+              ? obj.url
+              : typeof obj.original_url === "string"
+                ? obj.original_url
+                : null;
+          }
+          return null;
+        })
+        .filter((u): u is string => Boolean(u && /^https:\/\//i.test(u)))
+        .slice(0, 15);
+    }
+  } catch {
+    warnings.push("Listing descriptions/photos require OwnerRez Listing Endpoints access; you can review or add photos in Edit Property.");
+  }
+
+  const title = (
+    (typeof raw.name === "string" && raw.name.trim()) ||
+    `OwnerRez Property #${remotePropertyId}`
+  ).slice(0, 150);
+
+  const street1 =
+    (typeof addr.street1 === "string" && addr.street1.trim()) || "Address synced from OwnerRez";
+  const street2 =
+    typeof addr.street2 === "string" && addr.street2.trim() ? addr.street2.trim() : null;
+  const city = (typeof addr.city === "string" && addr.city.trim()) || "Unknown City";
+  const stateProvince = (typeof addr.state === "string" && addr.state.trim()) || "US";
+  const postalCode =
+    (typeof addr.postal_code === "string" && addr.postal_code.trim()) || "00000";
+  const countryCode =
+    typeof addr.country === "string" && addr.country.trim().length === 2
+      ? addr.country.trim().toUpperCase()
+      : "US";
+
+  let lat =
+    typeof addr.latitude === "number"
+      ? addr.latitude
+      : typeof raw.latitude === "number"
+        ? raw.latitude
+        : null;
+  let lng =
+    typeof addr.longitude === "number"
+      ? addr.longitude
+      : typeof raw.longitude === "number"
+        ? raw.longitude
+        : null;
+
+  if (lat === null || lng === null) {
+    const query = [street1, city, stateProvince, postalCode, countryCode]
+      .filter((part) => part && part !== "Unknown City" && part !== "00000")
+      .join(", ");
+    const geo = query ? await geocodeLocation(query).catch(() => null) : null;
+    if (geo) {
+      lat = geo.lat;
+      lng = geo.lng;
+    } else {
+      lat = 39.8283;
+      lng = -98.5795;
+      warnings.push("Verify the street address on Tab 1 so map search coordinates are accurate.");
+    }
+  }
+
+  const bedrooms =
+    typeof raw.bedrooms === "number" && raw.bedrooms >= 0 ? Math.min(20, Math.round(raw.bedrooms)) : 2;
+  const bathroomsNum =
+    typeof raw.bathrooms === "number" && raw.bathrooms >= 0 ? Math.min(20, raw.bathrooms) : 1;
+  const maxGuests =
+    typeof raw.max_guests === "number" && raw.max_guests >= 1
+      ? Math.min(60, Math.round(raw.max_guests))
+      : Math.max(2, bedrooms * 2);
+  const beds = Math.max(1, bedrooms);
+
+  const fallbackDesc = `<p>${title} in ${city}, ${stateProvince}. Imported from OwnerRez—review your description, house rules, and photos before publishing live.</p>`;
+  const description = listingDescription ?? fallbackDesc;
+
+  const [created] = await db
+    .insert(properties)
+    .values({
+      hostId,
+      title,
+      description,
+      propertyType: normalizeOwnerRezPropertyType(
+        typeof raw.property_type === "string" ? raw.property_type : null
+      ),
+      addressLine1: street1.slice(0, 255),
+      addressLine2: street2 ? street2.slice(0, 255) : null,
+      city: city.slice(0, 100),
+      stateProvince: stateProvince.slice(0, 100),
+      postalCode: postalCode.slice(0, 20),
+      countryCode,
+      location: sql`ST_SetSRID(ST_MakePoint(${lng}, ${lat}), 4326)::geography`,
+      maxGuests,
+      bedrooms,
+      beds,
+      bathrooms: bathroomsNum.toFixed(1),
+      baseNightlyRateCents: 15_000,
+      pricingStrategy: "FIXED_BASE",
+      cleaningFeeCents: 0,
+      securityDepositCents: 0,
+      cancellationPolicy: "MODERATE",
+      amenities: [],
+      vacationExperiences: [],
+      status: "DRAFT",
+      managementMode: "OWNERREZ",
+      ownerrezPropertyId: remotePropertyId,
+      icalExportToken: generateIcalExportToken(),
+    })
+    .returning({ id: properties.id, title: properties.title });
+
+  if (!created) {
+    throw new Error("Failed to save imported OwnerRez property.");
+  }
+
+  let photosImported = 0;
+  if (photoUrls.length > 0) {
+    await db.insert(propertyPhotos).values(
+      photoUrls.map((url, idx) => ({
+        propertyId: created.id,
+        storageUrl: url,
+        caption: `${created.title} - Photo ${idx + 1}`.slice(0, 255),
+        displayOrder: idx,
+        isCover: idx === 0,
+      }))
+    );
+    photosImported = photoUrls.length;
+  }
+
+  let calendarBlocksImported = 0;
+  try {
+    const calRes = await syncOwnerRezPropertyCalendar(created.id);
+    calendarBlocksImported = calRes.blocksImported;
+    warnings.push(...calRes.warnings);
+  } catch (err) {
+    warnings.push(err instanceof Error ? err.message : "Initial calendar sync failed.");
+  }
+
+  let ratesImported = 0;
+  try {
+    const rateRes = await syncOwnerRezPropertyRates(created.id);
+    ratesImported = rateRes.ratesImported;
+    warnings.push(...rateRes.warnings);
+  } catch {
+    // Non-fatal
+  }
+
+  return {
+    propertyId: created.id,
+    title: created.title,
+    photosImported,
+    calendarBlocksImported,
+    ratesImported,
+    warnings,
+  };
+}
+
+export async function cancelOwnerRezBooking(bookingId: string): Promise<{ synced: boolean }> {
+  const [{ db }, { bookings, properties }, { env }] = await Promise.all([
+    import("../db/index.js"),
+    import("../db/schema.js"),
+    import("../config/env.js"),
+  ]);
+
+  const [row] = await db
+    .select({
+      ownerrezBookingId: bookings.ownerrezBookingId,
+      hostId: properties.hostId,
+      managementMode: properties.managementMode,
+    })
+    .from(bookings)
+    .innerJoin(properties, eq(bookings.propertyId, properties.id))
+    .where(eq(bookings.id, bookingId))
+    .limit(1);
+
+  if (!row || row.managementMode !== "OWNERREZ" || !row.ownerrezBookingId) {
+    return { synced: false };
+  }
+
+  const accessToken = await getValidOwnerRezAccessTokenForHost(row.hostId);
+  if (!accessToken) return { synced: false };
+
+  try {
+    const res = await fetch(
+      `${env.OWNERREZ_API_BASE_URL.replace(/\/+$/, "")}/bookings/${encodeURIComponent(
+        row.ownerrezBookingId
+      )}`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "User-Agent": OWNERREZ_USER_AGENT,
+        },
+        body: JSON.stringify({
+          is_canceled: true,
+          notes: "Cancelled via Vacation Marketplace.",
+        }),
+        signal: AbortSignal.timeout(OWNERREZ_API_TIMEOUT_MS),
+      }
+    );
+    return { synced: res.ok };
+  } catch {
+    return { synced: false };
+  }
+}
+
+export async function updateOwnerRezBookingDates(input: {
+  bookingId: string;
+  checkIn: string;
+  checkOut: string;
+  guestCount: number;
+}): Promise<{ synced: boolean }> {
+  const [{ db }, { bookings, properties }, { env }] = await Promise.all([
+    import("../db/index.js"),
+    import("../db/schema.js"),
+    import("../config/env.js"),
+  ]);
+
+  const [row] = await db
+    .select({
+      ownerrezBookingId: bookings.ownerrezBookingId,
+      hostId: properties.hostId,
+      managementMode: properties.managementMode,
+    })
+    .from(bookings)
+    .innerJoin(properties, eq(bookings.propertyId, properties.id))
+    .where(eq(bookings.id, input.bookingId))
+    .limit(1);
+
+  if (!row || row.managementMode !== "OWNERREZ" || !row.ownerrezBookingId) {
+    return { synced: false };
+  }
+
+  const accessToken = await getValidOwnerRezAccessTokenForHost(row.hostId);
+  if (!accessToken) return { synced: false };
+
+  try {
+    const res = await fetch(
+      `${env.OWNERREZ_API_BASE_URL.replace(/\/+$/, "")}/bookings/${encodeURIComponent(
+        row.ownerrezBookingId
+      )}`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "User-Agent": OWNERREZ_USER_AGENT,
+        },
+        body: JSON.stringify({
+          arrival: input.checkIn,
+          departure: input.checkOut,
+          adults: Math.max(1, input.guestCount),
+        }),
+        signal: AbortSignal.timeout(OWNERREZ_API_TIMEOUT_MS),
+      }
+    );
+    return { synced: res.ok };
+  } catch {
+    return { synced: false };
+  }
 }
 
 export async function syncOwnerRezPropertyCalendar(

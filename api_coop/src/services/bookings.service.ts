@@ -19,7 +19,10 @@ import type { AiPricingProfile } from "./ai-pricing-profile.js";
 import { queryCoopMarketPulse } from "./market-pulse.service.js";
 import { isPayPalPaymentRef } from "./paypal.service.js";
 import { dispatchBookingConfirmedAutomation } from "./messaging.service.js";
-import { pushConfirmedBookingToOwnerRez } from "./ownerrez.service.js";
+import {
+  pushConfirmedBookingToOwnerRez,
+  verifyOwnerRezOAuthAvailabilityBeforeBooking,
+} from "./ownerrez.service.js";
 import { calculateBookingTaxLineItems } from "./host-financials.service.js";
 import {
   calculateStayPricingWithRules,
@@ -76,10 +79,12 @@ export async function createPendingBooking(input: CreateBookingInput) {
   const [precheckProp] = await db
     .select({
       id: properties.id,
+      hostId: properties.hostId,
       status: properties.status,
       airbnbIcalUrl: properties.airbnbIcalUrl,
       vrboIcalUrl: properties.vrboIcalUrl,
       ownerrezIcalUrl: properties.ownerrezIcalUrl,
+      ownerrezPropertyId: properties.ownerrezPropertyId,
     })
     .from(properties)
     .where(eq(properties.id, input.propertyId))
@@ -87,6 +92,16 @@ export async function createPendingBooking(input: CreateBookingInput) {
 
   if (!precheckProp || precheckProp.status !== "ACTIVE") {
     throw Object.assign(new Error("Property is not available for booking"), { statusCode: 404 });
+  }
+
+  if (precheckProp.ownerrezPropertyId) {
+    await verifyOwnerRezOAuthAvailabilityBeforeBooking({
+      propertyId: precheckProp.id,
+      hostId: precheckProp.hostId,
+      ownerrezPropertyId: precheckProp.ownerrezPropertyId,
+      checkIn: input.checkIn,
+      checkOut: input.checkOut,
+    });
   }
 
   if (precheckProp.airbnbIcalUrl || precheckProp.vrboIcalUrl || precheckProp.ownerrezIcalUrl) {
@@ -215,7 +230,15 @@ export async function createPendingBooking(input: CreateBookingInput) {
     let marketCompressionPercentByDate: Record<string, number> | undefined;
     let effectiveAiProfile: AiPricingProfile | null = property.aiPricingProfile ?? null;
 
-    if (property.pricingStrategy === "AI_DYNAMIC" && property.aiPricingProfile) {
+    // Defer pricing cleanly to OwnerRez or PriceLabs when externally managed —
+    // never stack VMP's built-in AI dynamic multipliers on top of external PMS/PriceLabs rates.
+    const isExternallyPriced =
+      property.managementMode === "OWNERREZ" || property.pricingSource === "PRICELABS";
+    const effectiveStrategy: PricingStrategyType = isExternallyPriced
+      ? "FIXED_BASE"
+      : ((property.pricingStrategy as PricingStrategyType) ?? "FIXED_BASE");
+
+    if (effectiveStrategy === "AI_DYNAMIC" && property.aiPricingProfile) {
       // Include BOTH internal bookings AND imported iCal blocks (Airbnb/Vrbo) for accurate orphan-gap & forward pacing
       const blocks = await tx
         .select({ blockedDates: propertyCalendarBlocks.blockedDates })
@@ -298,7 +321,7 @@ export async function createPendingBooking(input: CreateBookingInput) {
     }
 
     const stayPricing = calculateStayPricingWithRules(input.checkIn, input.checkOut, {
-      pricingStrategy: (property.pricingStrategy as PricingStrategyType) ?? "FIXED_BASE",
+      pricingStrategy: effectiveStrategy,
       baseNightlyRateCents: property.baseNightlyRateCents,
       aiSuggestedNightlyRateCents: property.aiSuggestedNightlyRateCents,
       aiPriceAdjustmentType: property.aiPriceAdjustmentType,

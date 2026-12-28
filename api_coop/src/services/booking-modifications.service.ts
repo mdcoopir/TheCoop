@@ -572,8 +572,12 @@ export async function calculateReservationChangeQuote(input: {
     .from(propertyRateOverrides)
     .where(eq(propertyRateOverrides.propertyId, property.id));
 
+  const isExternallyPriced =
+    property.managementMode === "OWNERREZ" || property.pricingSource === "PRICELABS";
   const stayPricing = calculateStayPricingWithRules(input.checkIn, input.checkOut, {
-    pricingStrategy: (property.pricingStrategy as PricingStrategyType) ?? "FIXED_BASE",
+    pricingStrategy: isExternallyPriced
+      ? "FIXED_BASE"
+      : ((property.pricingStrategy as PricingStrategyType) ?? "FIXED_BASE"),
     baseNightlyRateCents: property.baseNightlyRateCents,
     aiSuggestedNightlyRateCents: property.aiSuggestedNightlyRateCents,
     aiPriceAdjustmentType: property.aiPriceAdjustmentType,
@@ -1310,6 +1314,19 @@ export async function respondToBookingChangeRequest(input: {
         : `Date change declined for ${precheck.propertyTitle}`,
     body: bodyLines.filter(Boolean).join("\n"),
   });
+
+  if (outcome.status === "APPROVED") {
+    void import("./ownerrez.service.js")
+      .then(({ updateOwnerRezBookingDates }) =>
+        updateOwnerRezBookingDates({
+          bookingId: precheck.request.bookingId,
+          checkIn: precheck.requestedCheckIn,
+          checkOut: precheck.requestedCheckOut,
+          guestCount: precheck.request.requestedGuestCount,
+        })
+      )
+      .catch(() => {});
+  }
 
   return outcome;
 }

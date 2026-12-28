@@ -25,6 +25,8 @@ import experiencesRouter from "./routes/experiences.routes.js";
 import messagesRouter from "./routes/messages.routes.js";
 import financialsRouter from "./routes/financials.routes.js";
 import ownerrezRouter from "./routes/ownerrez.routes.js";
+import pricelabsRouter from "./routes/pricelabs.routes.js";
+import seoRouter from "./routes/seo.routes.js";
 
 export function createApp() {
   const app = express();
@@ -91,6 +93,8 @@ export function createApp() {
   app.use("/api/messages", messagesRouter);
   app.use("/api/financials", financialsRouter);
   app.use("/api/integrations/ownerrez", ownerrezRouter);
+  app.use("/api/integrations/pricelabs", pricelabsRouter);
+  app.use("/api/seo", seoRouter);
   app.use("/api/ai", aiRouter);
 
   app.use(errorHandler);

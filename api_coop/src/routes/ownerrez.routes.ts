@@ -16,10 +16,12 @@ import {
   exchangeOwnerRezCodeForTokens,
   fetchOwnerRezPropertiesForHost,
   getOwnerRezOAuthStateSecret,
+  importOwnerRezPropertyAsDraft,
   isOwnerRezOAuthConfigured,
   PROPERTY_MANAGEMENT_MODES,
   resolveOwnerRezRedirectUri,
   syncOwnerRezPropertyCalendar,
+  syncOwnerRezPropertyRates,
   validateOwnerRezIcalUrl,
   verifyOwnerRezWebhookSecret,
   verifySignedOwnerRezState,
@@ -394,7 +396,45 @@ router.patch(
 );
 
 // ===========================================================================
-// 8. MANUAL SYNC NOW FOR AN OWNERREZ-LINKED PROPERTY
+// 6b. 1-CLICK IMPORT OWNERREZ PROPERTY AS DRAFT LISTING
+// ===========================================================================
+const remoteIdParamSchema = z.object({
+  remoteId: z.string().trim().min(1).max(64),
+});
+
+router.post(
+  "/properties/:remoteId/import",
+  requireAuth,
+  validate({ params: remoteIdParamSchema }),
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const user = req.currentUser;
+      if (!user) return res.status(401).json({ error: "User profile not found" });
+
+      const { remoteId } = req.params as z.infer<typeof remoteIdParamSchema>;
+      const imported = await importOwnerRezPropertyAsDraft(user.id, remoteId);
+      return res.status(201).json({ imported });
+    } catch (err) {
+      if (
+        err &&
+        typeof err === "object" &&
+        "statusCode" in err &&
+        (err as { statusCode?: number }).statusCode === 409
+      ) {
+        return res.status(409).json({
+          error: err instanceof Error ? err.message : "Property already imported.",
+        });
+      }
+      if (err instanceof Error && err.message.includes("Connect your OwnerRez")) {
+        return res.status(400).json({ error: err.message });
+      }
+      next(err);
+    }
+  }
+);
+
+// ===========================================================================
+// 8. MANUAL SYNC NOW FOR AN OWNERREZ-LINKED PROPERTY (CALENDAR + RATES)
 // ===========================================================================
 router.post(
   "/properties/:propertyId/sync",
@@ -408,7 +448,7 @@ router.post(
       const { propertyId } = req.params as z.infer<typeof propertyIdParamSchema>;
 
       const [owned] = await db
-        .select({ id: properties.id })
+        .select({ id: properties.id, ownerrezPropertyId: properties.ownerrezPropertyId })
         .from(properties)
         .where(and(eq(properties.id, propertyId), eq(properties.hostId, user.id)))
         .limit(1);
@@ -418,7 +458,10 @@ router.post(
       }
 
       const result = await syncOwnerRezPropertyCalendar(owned.id);
-      return res.status(200).json({ sync: result });
+      const rateSync = owned.ownerrezPropertyId
+        ? await syncOwnerRezPropertyRates(owned.id).catch(() => null)
+        : null;
+      return res.status(200).json({ sync: result, rateSync });
     } catch (err) {
       if (err instanceof Error) {
         return res.status(422).json({ error: err.message });

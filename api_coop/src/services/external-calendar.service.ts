@@ -660,7 +660,13 @@ export async function syncAllExternalCalendars(): Promise<{
   failed: number;
 }> {
   const connectedProperties = await db
-    .select({ id: properties.id })
+    .select({
+      id: properties.id,
+      ownerrezPropertyId: properties.ownerrezPropertyId,
+      airbnbIcalUrl: properties.airbnbIcalUrl,
+      vrboIcalUrl: properties.vrboIcalUrl,
+      ownerrezIcalUrl: properties.ownerrezIcalUrl,
+    })
     .from(properties)
     .where(
       and(
@@ -668,7 +674,8 @@ export async function syncAllExternalCalendars(): Promise<{
         or(
           isNotNull(properties.airbnbIcalUrl),
           isNotNull(properties.vrboIcalUrl),
-          isNotNull(properties.ownerrezIcalUrl)
+          isNotNull(properties.ownerrezIcalUrl),
+          isNotNull(properties.ownerrezPropertyId)
         )
       )
     );
@@ -678,8 +685,20 @@ export async function syncAllExternalCalendars(): Promise<{
 
   for (const prop of connectedProperties) {
     try {
-      const result = await syncPropertyExternalCalendars(prop.id);
-      if (result.warnings.length > 0) {
+      let hadWarning = false;
+      if (prop.ownerrezPropertyId) {
+        const { syncOwnerRezPropertyCalendar, syncOwnerRezPropertyRates } = await import(
+          "./ownerrez.service.js"
+        );
+        const orzRes = await syncOwnerRezPropertyCalendar(prop.id);
+        if (orzRes.warnings.length > 0) hadWarning = true;
+        await syncOwnerRezPropertyRates(prop.id).catch(() => {});
+      }
+      if (prop.airbnbIcalUrl || prop.vrboIcalUrl || (!prop.ownerrezPropertyId && prop.ownerrezIcalUrl)) {
+        const result = await syncPropertyExternalCalendars(prop.id);
+        if (result.warnings.length > 0) hadWarning = true;
+      }
+      if (hadWarning) {
         failed += 1;
       } else {
         synced += 1;

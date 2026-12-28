@@ -962,6 +962,7 @@ router.get(
           ownerrezIcalUrl: properties.ownerrezIcalUrl,
           ownerrezSyncedAt: properties.ownerrezSyncedAt,
           ownerrezSyncError: properties.ownerrezSyncError,
+          pricingSource: properties.pricingSource,
           icalExportToken: properties.icalExportToken,
           externalCalendarSyncedAt: properties.externalCalendarSyncedAt,
           status: properties.status,
@@ -1642,6 +1643,8 @@ router.get(
           status: properties.status,
           airbnbIcalUrl: properties.airbnbIcalUrl,
           vrboIcalUrl: properties.vrboIcalUrl,
+          ownerrezIcalUrl: properties.ownerrezIcalUrl,
+          ownerrezPropertyId: properties.ownerrezPropertyId,
           externalCalendarSyncedAt: properties.externalCalendarSyncedAt,
         })
         .from(properties)
@@ -1652,12 +1655,22 @@ router.get(
         return res.status(404).json({ error: "Property not found" });
       }
 
-      const refreshed = await syncPropertyExternalCalendarsIfStale({
+      let refreshed = await syncPropertyExternalCalendarsIfStale({
         propertyId: property.id,
         airbnbIcalUrl: property.airbnbIcalUrl,
         vrboIcalUrl: property.vrboIcalUrl,
+        ownerrezIcalUrl: property.ownerrezIcalUrl,
         externalCalendarSyncedAt: property.externalCalendarSyncedAt,
       });
+
+      if (property.ownerrezPropertyId) {
+        const { syncOwnerRezPropertyCalendar } = await import("../services/ownerrez.service.js");
+        await syncOwnerRezPropertyCalendar(property.id)
+          .then(() => {
+            refreshed = true;
+          })
+          .catch(() => {});
+      }
 
       const blocks = await db
         .select({
@@ -1915,7 +1928,10 @@ router.post(
         );
       }
 
-      if (created && (airbnbCheck.normalized || vrboCheck.normalized)) {
+      if (
+        created &&
+        (airbnbCheck.normalized || vrboCheck.normalized || ownerrezCheck.normalized)
+      ) {
         void syncPropertyExternalCalendars(created.id).catch((err) => {
           console.warn(`Initial calendar sync failed for property ${created.id}:`, err);
         });
@@ -2091,6 +2107,8 @@ router.put(
           id: properties.id,
           airbnbIcalUrl: properties.airbnbIcalUrl,
           vrboIcalUrl: properties.vrboIcalUrl,
+          ownerrezIcalUrl: properties.ownerrezIcalUrl,
+          ownerrezPropertyId: properties.ownerrezPropertyId,
         })
         .from(properties)
         .where(and(eq(properties.id, id), eq(properties.hostId, user.id)))
@@ -2245,8 +2263,12 @@ router.put(
 
       const icalChanged =
         existing.airbnbIcalUrl !== airbnbCheck.normalized ||
-        existing.vrboIcalUrl !== vrboCheck.normalized;
-      if (icalChanged && (airbnbCheck.normalized || vrboCheck.normalized)) {
+        existing.vrboIcalUrl !== vrboCheck.normalized ||
+        (body.ownerrezIcalUrl !== undefined && existing.ownerrezIcalUrl !== ownerrezCheck.normalized);
+      if (
+        icalChanged &&
+        (airbnbCheck.normalized || vrboCheck.normalized || ownerrezCheck.normalized)
+      ) {
         void syncPropertyExternalCalendars(updated.id).catch((err) => {
           console.warn(`Calendar sync after property edit failed for ${updated.id}:`, err);
         });
@@ -2533,6 +2555,7 @@ router.patch(
           ownerrezIcalUrl: properties.ownerrezIcalUrl,
           ownerrezSyncedAt: properties.ownerrezSyncedAt,
           ownerrezSyncError: properties.ownerrezSyncError,
+          pricingSource: properties.pricingSource,
           icalExportToken: properties.icalExportToken,
         })
         .from(properties)
@@ -2577,6 +2600,7 @@ router.patch(
           ownerrezIcalUrl: properties.ownerrezIcalUrl,
           ownerrezSyncedAt: properties.ownerrezSyncedAt,
           ownerrezSyncError: properties.ownerrezSyncError,
+          pricingSource: properties.pricingSource,
           icalExportToken: properties.icalExportToken,
         });
 
@@ -2875,6 +2899,7 @@ router.get(
           ownerrezIcalUrl: properties.ownerrezIcalUrl,
           ownerrezSyncedAt: properties.ownerrezSyncedAt,
           ownerrezSyncError: properties.ownerrezSyncError,
+          pricingSource: properties.pricingSource,
           icalExportToken: properties.icalExportToken,
           externalCalendarSyncedAt: properties.externalCalendarSyncedAt,
         })

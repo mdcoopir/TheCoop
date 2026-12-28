@@ -708,6 +708,11 @@ router.post(
         return res.status(result.status).json({ error: result.error });
       }
 
+      // Notify OwnerRez asynchronously if this cancelled stay was pushed to OwnerRez
+      void import("../services/ownerrez.service.js")
+        .then(({ cancelOwnerRezBooking }) => cancelOwnerRezBooking(result.cancelledId))
+        .catch(() => {});
+
       return res.status(200).json(result);
     } catch (err) {
       next(err);

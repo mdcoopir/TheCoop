@@ -155,6 +155,8 @@ export const users = pgTable("users", {
   ownerrezRefreshToken: text("ownerrez_refresh_token"),
   ownerrezTokenExpiresAt: timestamp("ownerrez_token_expires_at", { withTimezone: true }),
   ownerrezConnectedAt: timestamp("ownerrez_connected_at", { withTimezone: true }),
+  pricelabsUserToken: varchar("pricelabs_user_token", { length: 255 }),
+  pricelabsConnectedAt: timestamp("pricelabs_connected_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -227,6 +229,13 @@ export const properties = pgTable("properties", {
   ownerrezIcalUrl: text("ownerrez_ical_url"),
   ownerrezSyncedAt: timestamp("ownerrez_synced_at", { withTimezone: true }),
   ownerrezSyncError: text("ownerrez_sync_error"),
+  pricingSource: varchar("pricing_source", { length: 20 })
+    .$type<"VMP" | "OWNERREZ" | "PRICELABS">()
+    .default("VMP")
+    .notNull(),
+  pricelabsListingId: varchar("pricelabs_listing_id", { length: 120 }),
+  pricelabsSyncedAt: timestamp("pricelabs_synced_at", { withTimezone: true }),
+  pricelabsSyncError: text("pricelabs_sync_error"),
   icalExportToken: varchar("ical_export_token", { length: 64 }),
   externalCalendarSyncedAt: timestamp("external_calendar_synced_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
