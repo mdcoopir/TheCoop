@@ -254,7 +254,7 @@ export default function HostDefaultPricingCard(props: HostDefaultPricingCardProp
           </div>
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
-              <h2 class="font-bold text-sm">Default Pricing Strategy (New Listings)</h2>
+              <h2 class="font-bold text-sm">Starter Pricing Defaults (For Hosts Without a PMS / PriceLabs)</h2>
               <Show when={hasCustomDefault()}>
                 <span class="badge badge-primary badge-outline badge-xs">Saved Default</span>
               </Show>
@@ -262,9 +262,13 @@ export default function HostDefaultPricingCard(props: HostDefaultPricingCardProp
             <p class="text-xs opacity-75 mt-0.5">
               {loading() ? "Loading default pricing strategy..." : summaryText()}
             </p>
-            <p class="text-[11px] opacity-60">
-              Pre-fills #4 Nightly Rate &amp; Fees when creating a new listing. Each property can
-              always be customized individually.
+            <p class="text-[11px] opacity-65">
+              Already use <strong>OwnerRez</strong> or <strong>PriceLabs</strong>? Connect them on
+              the{" "}
+              <a href="/dashboard?tab=integrations" class="link link-primary font-medium">
+                PMS &amp; Pricing Integrations
+              </a>{" "}
+              tab so your existing tools control rates automatically.
             </p>
           </div>
         </div>

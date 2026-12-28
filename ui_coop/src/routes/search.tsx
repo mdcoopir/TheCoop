@@ -1,7 +1,7 @@
 import { getApiBaseUrl } from "~/lib/api-config";
 import { For, Show, createEffect, createSignal } from "solid-js";
 import { useSearchParams } from "@solidjs/router";
-import { Title } from "@solidjs/meta";
+import { Title, Meta } from "@solidjs/meta";
 import { Search, SlidersHorizontal, RotateCcw, ArrowUpDown, MapPin, Star } from "@lucide/solid";
 import PropertyCard, { type PropertySummary } from "~/components/properties/PropertyCard";
 import ExternalPropertyPreviewModal from "~/components/properties/ExternalPropertyPreviewModal";
@@ -485,9 +485,32 @@ export default function SearchPage() {
     );
   };
 
+  const seoTitle = () => {
+    const dest = [activeFilters().city.trim(), activeFilters().state.trim()]
+      .filter(Boolean)
+      .join(", ");
+    const expName = activeExperienceName();
+    if (dest && expName) return `${dest} ${expName} Vacation Rentals | Vacation Marketplace`;
+    if (dest) return `${dest} Vacation Rentals — Lower-Fee Stays | Vacation Marketplace`;
+    if (expName) return `${expName} Vacation Rentals | Vacation Marketplace`;
+    return "Explore Stays — Lower-Fee Vacation Rentals | Vacation Marketplace";
+  };
+
+  const seoDescription = () => {
+    const dest = [activeFilters().city.trim(), activeFilters().state.trim()]
+      .filter(Boolean)
+      .join(", ");
+    const expName = activeExperienceName();
+    if (dest) {
+      return `Browse verified ${expName ? `${expName.toLowerCase()} ` : ""}vacation rentals in ${dest} with 0% host commission and lower guest fees than major OTAs.`;
+    }
+    return "Search verified short-term vacation rentals across the US with 0% host commission and lower guest service fees than Airbnb and Vrbo.";
+  };
+
   return (
     <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
-      <Title>Explore Stays | Vacation Marketplace</Title>
+      <Title>{seoTitle()}</Title>
+      <Meta name="description" content={seoDescription()} />
 
       {/* Top Filter Bar */}
       <form
@@ -768,6 +791,7 @@ export default function SearchPage() {
                           <PropertyCard
                             property={property}
                             checkIn={checkIn()}
+                            checkOut={checkOut()}
                             onSelectExternal={(selected) => setPreviewProperty(selected)}
                           />
                         )}
@@ -802,6 +826,7 @@ export default function SearchPage() {
                             <PropertyCard
                               property={property}
                               checkIn={checkIn()}
+                              checkOut={checkOut()}
                               onSelectExternal={(selected) => setPreviewProperty(selected)}
                             />
                           )}
@@ -820,6 +845,7 @@ export default function SearchPage() {
                               <PropertyCard
                                 property={property}
                                 checkIn={checkIn()}
+                                checkOut={checkOut()}
                                 onSelectExternal={(selected) => setPreviewProperty(selected)}
                               />
                             )}

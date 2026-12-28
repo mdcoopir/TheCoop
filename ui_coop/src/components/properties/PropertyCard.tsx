@@ -35,12 +35,30 @@ export function getSourceLabel(source?: ListingSource): string {
 export default function PropertyCard(props: {
   property: PropertySummary;
   checkIn?: string;
+  checkOut?: string;
   onSelectExternal?: (property: PropertySummary) => void;
 }) {
   const source = () => props.property.source ?? "VMP";
   const isExternal = () => source() !== "VMP";
   const isFeatured = () => Boolean(props.property.isFeatured) && !isExternal();
   const nightlyDollars = () => Math.round(props.property.baseNightlyRateCents / 100);
+  const stayNights = () => {
+    const ci = props.checkIn?.trim();
+    const co = props.checkOut?.trim();
+    if (!ci || !co || !/^\d{4}-\d{2}-\d{2}$/.test(ci) || !/^\d{4}-\d{2}-\d{2}$/.test(co)) {
+      return 0;
+    }
+    const diffMs = new Date(`${co}T00:00:00Z`).getTime() - new Date(`${ci}T00:00:00Z`).getTime();
+    const nights = Math.round(diffMs / 86_400_000);
+    return nights > 0 && nights <= 365 ? nights : 0;
+  };
+  const estStayTotalDollars = () => {
+    const nights = stayNights();
+    if (nights <= 0 || props.property.baseNightlyRateCents <= 0) return null;
+    const totalCents =
+      props.property.baseNightlyRateCents * nights + (props.property.cleaningFeeCents || 0);
+    return Math.round(totalCents / 100);
+  };
 
   const sourceBadgeClass = () => {
     if (source() === "VRBO") return "badge-info";
@@ -109,19 +127,31 @@ export default function PropertyCard(props: {
           </span>
         </div>
 
-        <div class="pt-2 border-t border-base-200 flex items-baseline justify-between">
+        <div class="pt-2 border-t border-base-200 flex items-baseline justify-between gap-2">
           <div>
             <Show
               when={props.property.baseNightlyRateCents > 0}
               fallback={<span class="text-xs font-medium opacity-75">View live rate</span>}
             >
-              <span class="font-bold text-lg">${nightlyDollars()}</span>
-              <span class="text-xs opacity-70"> / night</span>
+              <div>
+                <span class="font-bold text-lg">${nightlyDollars()}</span>
+                <span class="text-xs opacity-70"> / night</span>
+              </div>
+              <Show when={estStayTotalDollars() !== null}>
+                <div class="text-[11px] opacity-75">
+                  ~${estStayTotalDollars()!.toLocaleString()} est. ({stayNights()} nt, pre-tax)
+                </div>
+              </Show>
             </Show>
           </div>
           <Show
             when={isExternal()}
-            fallback={<span class="text-xs text-primary font-medium">View dates →</span>}
+            fallback={
+              <div class="text-right">
+                <span class="badge badge-success badge-outline badge-xs mb-0.5">Lower fees</span>
+                <span class="block text-xs text-primary font-medium">View dates →</span>
+              </div>
+            }
           >
             <span class="text-xs text-primary font-medium inline-flex items-center gap-1">
               Preview {getSourceLabel(source())} <ExternalLink class="w-3 h-3" />

@@ -59,10 +59,33 @@ export default function HomePage() {
 
   return (
     <main class="pb-16">
-      <Title>Vacation Marketplace | Verified Short-Term Rentals & Direct Host Stays</Title>
+      <Title>Vacation Marketplace | Lower-Fee Short-Term Rentals &amp; Direct Host Stays</Title>
       <Meta
         name="description"
-        content="Discover verified short-term vacation rentals, cabins, and homes with instant calendar locking, secure Stripe checkout, and 24/7 AI trip assistance."
+        content="Book verified short-term vacation rentals with 0% host commission and lower guest fees than Airbnb and Vrbo. Works seamlessly with OwnerRez and PriceLabs."
+      />
+      <script
+        type="application/ld+json"
+        innerHTML={JSON.stringify({
+          "@context": "https://schema.org",
+          "@graph": [
+            {
+              "@type": "Organization",
+              name: "Vacation Marketplace",
+              url: "https://vacationsmarketplace.com",
+            },
+            {
+              "@type": "WebSite",
+              name: "Vacation Marketplace",
+              url: "https://vacationsmarketplace.com",
+              potentialAction: {
+                "@type": "SearchAction",
+                target: "https://vacationsmarketplace.com/search?city={search_term_string}",
+                "query-input": "required name=search_term_string",
+              },
+            },
+          ],
+        })}
       />
 
       {/* =================================================================== */}
@@ -76,21 +99,25 @@ export default function HomePage() {
           <div class="grid items-center gap-8 lg:grid-cols-2 lg:gap-12">
             <div class="max-w-2xl space-y-4">
               <span class="badge badge-primary badge-outline font-medium">
-                Verified Hosts & Instant Calendar Locks
+                0% Host Commission · Lower Guest Fees Than Airbnb &amp; Vrbo
               </span>
               <h1 class="vacation-heading text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl lg:text-6xl">
-                Find your next stay, backed by real-time availability.
+                Better vacations. Lower fees. Direct with verified hosts.
               </h1>
               <p class="max-w-xl text-base leading-relaxed opacity-75 sm:text-lg">
-                Book directly with ID-verified hosts, get instant price breakdowns with zero hidden
-                surprises, or ask our AI assistant to plan your trip.
+                We charge hosts 0% commission and keep guest service fees low—so hosts keep 100% of
+                their nightly rate and you pay less than on major OTAs. Works seamlessly with
+                OwnerRez, PriceLabs, and the tools hosts already use.
               </p>
               <div class="flex flex-wrap gap-x-5 gap-y-2 pt-1 text-sm font-medium">
                 <span class="inline-flex items-center gap-2">
-                  <ShieldCheck class="h-4 w-4 text-primary" /> Verified hosts
+                  <ShieldCheck class="h-4 w-4 text-primary" /> 0% host commission
                 </span>
                 <span class="inline-flex items-center gap-2">
-                  <Star class="h-4 w-4 fill-amber-400 text-amber-500" /> Guest-first stays
+                  <CalendarCheck2 class="h-4 w-4 text-primary" /> Works with OwnerRez &amp; PriceLabs
+                </span>
+                <span class="inline-flex items-center gap-2">
+                  <Star class="h-4 w-4 fill-amber-400 text-amber-500" /> ID-verified hosts
                 </span>
               </div>
             </div>
@@ -108,24 +135,12 @@ export default function HomePage() {
                   class="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/10"
                 />
                 <div class="absolute bottom-6 right-6 text-right text-white sm:bottom-8 sm:right-8">
-                  <div class="group relative inline-block">
-                    <p
-                      tabindex="0"
-                      aria-describedby="hero-slogan-description"
-                      class="max-w-xs cursor-help text-2xl font-bold leading-tight outline-none focus-visible:underline sm:text-3xl"
-                    >
-                      Better vacations. Lower fees.
-                    </p>
-                    <span
-                      aria-hidden="true"
-                      class="pointer-events-none absolute bottom-full right-0 z-20 mb-2 hidden w-64 rounded-lg border border-base-300 bg-base-100 px-3 py-2 text-left text-xs font-medium leading-relaxed text-base-content shadow-lg group-hover:block group-focus-within:block"
-                    >
-                      We charge Hosts less so they can charge you less—and put more into your stay.
-                    </span>
-                    <span id="hero-slogan-description" class="sr-only">
-                      We charge Hosts less so they can charge you less—and put more into your stay.
-                    </span>
-                  </div>
+                  <p class="max-w-xs text-2xl font-bold leading-tight drop-shadow sm:text-3xl">
+                    Better vacations. Lower fees.
+                  </p>
+                  <p class="mt-1 max-w-xs text-xs font-medium text-white/90 drop-shadow sm:text-sm">
+                    0% host fee — hosts keep 100% of their rate so you pay less.
+                  </p>
                 </div>
                 <p class="absolute bottom-28 right-6 z-20 inline-flex items-center gap-1.5 text-sm font-medium text-white drop-shadow-lg sm:right-8">
                   <MapPin class="h-4 w-4" /> Coast to Coast
@@ -290,12 +305,12 @@ export default function HomePage() {
         <section class="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4">
           <div class="vacation-feature-card card bg-base-100 border border-base-300 p-6 space-y-2">
             <div class="p-2.5 rounded-lg bg-primary/10 text-primary w-fit">
-              <ShieldCheck class="w-5 h-5" />
+              <Sparkles class="w-5 h-5" />
             </div>
-            <h3 class="font-bold text-base">SMS & Email Verified Community</h3>
+            <h3 class="font-bold text-base">Lower, Transparent Fees</h3>
             <p class="text-sm opacity-75">
-              Every host and guest verifies both their email and mobile number before booking or
-              listing a property.
+              Hosts pay 0% commission and guests pay a fraction of major OTA service fees—with
+              every tax and fee shown clearly upfront before checkout.
             </p>
           </div>
 
@@ -303,21 +318,21 @@ export default function HomePage() {
             <div class="p-2.5 rounded-lg bg-primary/10 text-primary w-fit">
               <CalendarCheck2 class="w-5 h-5" />
             </div>
-            <h3 class="font-bold text-base">Zero Double-Booking Guarantee</h3>
+            <h3 class="font-bold text-base">Works With OwnerRez &amp; PriceLabs</h3>
             <p class="text-sm opacity-75">
-              Dates lock atomically at checkout with database-enforced exclusivity, eliminating
-              calendar conflicts.
+              Keep your existing PMS and dynamic pricing stack—sync calendars, rates, and bookings
+              seamlessly, or use our optional starter tools if you don&apos;t have a PMS.
             </p>
           </div>
 
           <div class="vacation-feature-card card bg-base-100 border border-base-300 p-6 space-y-2">
             <div class="p-2.5 rounded-lg bg-primary/10 text-primary w-fit">
-              <Sparkles class="w-5 h-5" />
+              <ShieldCheck class="w-5 h-5" />
             </div>
-            <h3 class="font-bold text-base">24/7 AI Trip & Host Assistant</h3>
+            <h3 class="font-bold text-base">Verified Hosts &amp; Fair Policies</h3>
             <p class="text-sm opacity-75">
-              Search stays, check policies, or manage host calendar blocks conversationally in
-              real time.
+              Every host and guest verifies email and phone, dates lock atomically to prevent
+              double-bookings, and cancellation rules stay clear and fair.
             </p>
           </div>
         </section>
@@ -329,17 +344,23 @@ export default function HomePage() {
           <div class="card bg-[linear-gradient(135deg,oklch(96.5%_0.018_205),oklch(94%_0.055_168))] border border-secondary/30 p-6 flex flex-col justify-between space-y-4">
             <div class="space-y-2">
               <span class="badge badge-neutral badge-sm gap-1">
-                <Building2 class="w-3 h-3" /> For Property Owners
+                <Building2 class="w-3 h-3" /> For Property Owners · 0% Host Fee
               </span>
-              <h3 class="text-xl font-bold">Earn on your schedule with automated payouts</h3>
+              <h3 class="text-xl font-bold">
+                Add a low-fee booking channel without replacing your PMS
+              </h3>
               <p class="text-sm opacity-80">
-                Set seasonal rates, block personal dates anytime, and receive direct payouts via
-                Stripe Connect.
+                Keep 100% of your nightly rate with direct Stripe payouts. Connect{" "}
+                <strong>OwnerRez</strong> and <strong>PriceLabs</strong> so your existing tools stay
+                in charge—or use our free built-in starter tools if you manage a single home.
               </p>
             </div>
-            <div>
-              <a href="/dashboard" class="btn btn-neutral btn-sm">
-                Open Host Dashboard
+            <div class="flex flex-wrap gap-2">
+              <a href="/properties/new" class="btn btn-neutral btn-sm">
+                List Your Property
+              </a>
+              <a href="/dashboard?tab=integrations" class="btn btn-outline btn-sm">
+                Connect OwnerRez &amp; PriceLabs
               </a>
             </div>
           </div>

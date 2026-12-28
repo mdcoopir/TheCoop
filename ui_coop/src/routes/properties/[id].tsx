@@ -3,7 +3,7 @@ import { For, Show, createEffect, createSignal } from "solid-js";
 import { useParams, useNavigate, useSearchParams } from "@solidjs/router";
 import StripePaymentForm from "~/components/checkout/StripePaymentForm";
 import PayPalVenmoButtons from "~/components/checkout/PayPalVenmoButtons";
-import { Title, Meta } from "@solidjs/meta";
+import { Title, Meta, Link } from "@solidjs/meta";
 import {
   MapPin,
   Users,
@@ -126,6 +126,7 @@ export default function PropertyDetailPage() {
   const reloadPropertyDetail = () => setReloadTick((n) => n + 1);
 
   const [notFound, setNotFound] = createSignal(false);
+  const [loadError, setLoadError] = createSignal<string | null>(null);
   const [publishing, setPublishing] = createSignal(false);
   const [publishError, setPublishError] = createSignal<string | null>(null);
   const [publishSuccess, setPublishSuccess] = createSignal<string | null>(null);
@@ -201,6 +202,7 @@ export default function PropertyDetailPage() {
       const controller = new AbortController();
       setLoadingDetail(true);
       setNotFound(false);
+      setLoadError(null);
 
       void (async () => {
         try {
@@ -222,18 +224,27 @@ export default function PropertyDetailPage() {
           if (controller.signal.aborted) return;
           if (!res.ok) {
             setData(null);
-            setNotFound(true);
+            if (res.status === 404 || res.status === 400) {
+              setNotFound(true);
+            } else {
+              const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+              setLoadError(
+                errBody.error ||
+                  `Unable to load this property right now (HTTP ${res.status}). Please try again.`
+              );
+            }
             return;
           }
           const payload = (await res.json()) as PropertyDetailResponse;
           if (!controller.signal.aborted) {
             setData(payload);
             setNotFound(false);
+            setLoadError(null);
           }
         } catch {
           if (!controller.signal.aborted) {
             setData(null);
-            setNotFound(true);
+            setLoadError("Network error while loading this property. Please try again.");
           }
         } finally {
           if (!controller.signal.aborted) {
@@ -456,6 +467,28 @@ export default function PropertyDetailPage() {
       </div>
 
       <Show
+        when={!loadError()}
+        fallback={
+          <div class="card bg-base-200 p-10 text-center space-y-3">
+            <Title>Unable to Load Property | Vacation Marketplace</Title>
+            <h1 class="text-xl font-bold">Unable to Load Property</h1>
+            <p class="text-sm opacity-75">{loadError()}</p>
+            <div class="pt-2 flex justify-center gap-2">
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                onClick={() => reloadPropertyDetail()}
+              >
+                Try Again
+              </button>
+              <a href="/search" class="btn btn-outline btn-sm">
+                Browse Available Stays
+              </a>
+            </div>
+          </div>
+        }
+      >
+      <Show
         when={!notFound()}
         fallback={
           <div class="card bg-base-200 p-10 text-center space-y-2">
@@ -535,8 +568,45 @@ export default function PropertyDetailPage() {
 
             return (
               <div class="space-y-6">
-                <Title>{prop().title} | Vacation Marketplace</Title>
-                <Meta name="description" content={richTextToPlainText(prop().description).slice(0, 155)} />
+                <Title>{prop().title} — {prop().city}, {prop().stateProvince} | Vacation Marketplace</Title>
+                <Meta name="description" content={richTextToPlainText(prop().description).slice(0, 160)} />
+                <Link rel="canonical" href={`https://vacationsmarketplace.com/properties/${prop().id}`} />
+                <Meta property="og:title" content={`${prop().title} — ${prop().city}, ${prop().stateProvince}`} />
+                <Meta property="og:description" content={richTextToPlainText(prop().description).slice(0, 160)} />
+                <Meta property="og:url" content={`https://vacationsmarketplace.com/properties/${prop().id}`} />
+                <Show when={photos()[0]?.storageUrl}>
+                  {(imgUrl) => <Meta property="og:image" content={imgUrl()} />}
+                </Show>
+                <script
+                  type="application/ld+json"
+                  innerHTML={JSON.stringify({
+                    "@context": "https://schema.org",
+                    "@type": "VacationRental",
+                    name: prop().title,
+                    description: richTextToPlainText(prop().description).slice(0, 200),
+                    url: `https://vacationsmarketplace.com/properties/${prop().id}`,
+                    ...(photos().length > 0
+                      ? { image: photos().slice(0, 5).map((p) => p.storageUrl) }
+                      : {}),
+                    address: {
+                      "@type": "PostalAddress",
+                      addressLocality: prop().city,
+                      addressRegion: prop().stateProvince,
+                      addressCountry: prop().countryCode,
+                    },
+                    geo: {
+                      "@type": "GeoCoordinates",
+                      latitude: prop().lat,
+                      longitude: prop().lng,
+                    },
+                    offers: {
+                      "@type": "Offer",
+                      priceCurrency: "USD",
+                      price: Math.round(prop().baseNightlyRateCents / 100),
+                      availability: "https://schema.org/InStock",
+                    },
+                  })}
+                />
 
                 <Show when={publishSuccess()}>
                   {(msg) => (
@@ -980,8 +1050,8 @@ export default function PropertyDetailPage() {
                           </Show>
                           <span>
                             {refreshingCalendar()
-                              ? "Syncing latest Airbnb & Vrbo availability in the background..."
-                              : "Live availability is verified against connected Airbnb & Vrbo calendars before checkout."}
+                              ? "Syncing latest calendar availability in the background..."
+                              : "Live availability is verified against the host's connected PMS / external calendars before checkout."}
                           </span>
                         </div>
                       </Show>
@@ -1059,6 +1129,7 @@ export default function PropertyDetailPage() {
             );
           }}
         </Show>
+      </Show>
       </Show>
     </main>
   );

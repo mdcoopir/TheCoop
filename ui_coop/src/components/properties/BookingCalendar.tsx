@@ -931,6 +931,13 @@ export default function BookingCalendar(props: BookingCalendarProps) {
                 <span>Total</span>
                 <span>{formatUsd(p().totalAmountCents)}</span>
               </div>
+              <div class="flex items-center gap-1.5 text-[11px] text-success/90 bg-success/10 rounded-lg px-2.5 py-1.5">
+                <ShieldCheck class="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  <strong>0% host commission</strong> — 100% of the nightly rate goes to your host,
+                  keeping guest fees well below major OTAs.
+                </span>
+              </div>
               <Show when={p().securityDepositCents > 0}>
                 <div class="flex items-center gap-1.5 text-xs opacity-70 pt-1">
                   <ShieldCheck class="w-4 h-4 text-success shrink-0" />

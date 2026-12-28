@@ -313,8 +313,10 @@ export default function SubscriptionBillingPage() {
             <Crown class="w-6 h-6 text-primary" /> Memberships &amp; Ad-Free Browsing
           </h1>
           <p class="text-sm opacity-75">
-            Choose Guest Plus for traveler discounts &amp; AI, Host Plus for property owner tools
-            &amp; AI, or standalone Ad-Free Browsing — independently or in any combination.
+            Choose Guest Plus for traveler fee savings &amp; AI, Host Plus for marketplace boost
+            discounts &amp; optional host AI helpers, or standalone Ad-Free Browsing — independently
+            or in any combination. (OwnerRez &amp; PriceLabs integrations are included free for all
+            hosts.)
           </p>
         </div>
 
@@ -651,9 +653,9 @@ export default function SubscriptionBillingPage() {
                     <li class="flex items-start gap-2">
                       <Check class="w-4 h-4 text-success shrink-0 mt-0.5" />
                       <span>
-                        <strong>All Host AI Assistance features</strong> — AI Smart Pricing Agent,
-                        AI Listing Headline &amp; Description Writer, AI Trip Journal Highlights,
-                        and AI guest reply &amp; automation drafting
+                        <strong>Optional Host AI Helpers</strong> — AI Listing Headline &amp;
+                        Description Writer, AI Trip Journal Highlights, plus optional AI Starter
+                        Pricing &amp; reply drafting for solo hosts without a PMS or PriceLabs
                       </span>
                     </li>
                   </ul>

@@ -50,6 +50,31 @@ interface OwnerRezRemoteProperty {
   name: string;
   city: string | null;
   state: string | null;
+  bedrooms?: number | null;
+  bathrooms?: number | null;
+  maxGuests?: number | null;
+}
+
+interface PriceLabsPropertyMapping {
+  id: string;
+  title: string;
+  city: string;
+  stateProvince: string;
+  status: string;
+  managementMode: PropertyManagementMode;
+  pricingSource: "VMP" | "OWNERREZ" | "PRICELABS";
+  pricelabsListingId: string | null;
+  pricelabsSyncedAt: string | null;
+  pricelabsSyncError: string | null;
+}
+
+interface PriceLabsStatusResponse {
+  partnerApiConfigured: boolean;
+  syncWebhookUrl: string;
+  connected: boolean;
+  userToken: string | null;
+  connectedAt: string | null;
+  properties: PriceLabsPropertyMapping[];
 }
 
 interface PropertyDraft {
@@ -71,8 +96,14 @@ export default function OwnerRezIntegrationPanel() {
   const [disconnectingOAuth, setDisconnectingOAuth] = createSignal(false);
   const [savingPropId, setSavingPropId] = createSignal<string | null>(null);
   const [syncingPropId, setSyncingPropId] = createSignal<string | null>(null);
+  const [importingRemoteId, setImportingRemoteId] = createSignal<string | null>(null);
   const [copiedId, setCopiedId] = createSignal<string | null>(null);
   const [showSetupDetails, setShowSetupDetails] = createSignal(false);
+  const [pricelabsStatus, setPricelabsStatus] = createSignal<PriceLabsStatusResponse | null>(null);
+  const [pricelabsTokenInput, setPricelabsTokenInput] = createSignal("");
+  const [savingPricelabsAccount, setSavingPricelabsAccount] = createSignal(false);
+  const [savingPricelabsPropId, setSavingPricelabsPropId] = createSignal<string | null>(null);
+  const [showPricelabsSetup, setShowPricelabsSetup] = createSignal(false);
   const [feedback, setFeedback] = createSignal<{ type: "success" | "error"; text: string } | null>(
     null
   );
@@ -113,6 +144,22 @@ export default function OwnerRezIntegrationPanel() {
         }
       } else {
         setRemoteProperties([]);
+      }
+
+      // Load PriceLabs status in parallel (graceful if migration/endpoint is still rolling out)
+      try {
+        const plRes = await fetch(`${getApiBaseUrl()}/api/integrations/pricelabs/status`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (plRes.ok) {
+          const plData = (await plRes.json()) as PriceLabsStatusResponse;
+          setPricelabsStatus(plData);
+          if (plData.userToken && !pricelabsTokenInput()) {
+            setPricelabsTokenInput(plData.userToken);
+          }
+        }
+      } catch {
+        // Non-fatal
       }
     } catch {
       setFeedback({ type: "error", text: "Network error loading PMS & OwnerRez settings." });
@@ -334,6 +381,146 @@ export default function OwnerRezIntegrationPanel() {
     }
   };
 
+  const handleImportRemoteProperty = async (rp: OwnerRezRemoteProperty) => {
+    setImportingRemoteId(rp.id);
+    setFeedback(null);
+    try {
+      const token = await getIdToken();
+      const res = await fetch(
+        `${getApiBaseUrl()}/api/integrations/ownerrez/properties/${encodeURIComponent(rp.id)}/import`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      const data = (await res.json()) as {
+        imported?: {
+          propertyId: string;
+          title: string;
+          photosImported: number;
+          calendarBlocksImported: number;
+          ratesImported: number;
+          warnings: string[];
+        };
+        error?: string;
+      };
+      if (!res.ok || !data.imported) {
+        setFeedback({ type: "error", text: data.error || "Unable to import OwnerRez property." });
+        return;
+      }
+      setFeedback({
+        type: "success",
+        text: `Imported "${data.imported.title}" as a DRAFT listing (${data.imported.photosImported} photos, ${data.imported.calendarBlocksImported} blocks, ${data.imported.ratesImported} daily rates synced). Review and publish it from Overview & Listings.`,
+      });
+      await loadStatus();
+    } catch {
+      setFeedback({ type: "error", text: "Network error importing OwnerRez property." });
+    } finally {
+      setImportingRemoteId(null);
+    }
+  };
+
+  const handleConnectPriceLabs = async (e: Event) => {
+    e.preventDefault();
+    const val = pricelabsTokenInput().trim();
+    if (!val) return;
+    setSavingPricelabsAccount(true);
+    setFeedback(null);
+    try {
+      const token = await getIdToken();
+      const res = await fetch(`${getApiBaseUrl()}/api/integrations/pricelabs/connect`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ userToken: val }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setFeedback({ type: "error", text: data.error || "Unable to save PriceLabs connection." });
+        return;
+      }
+      setFeedback({
+        type: "success",
+        text: "PriceLabs account linked! Enable PriceLabs sync on individual properties below.",
+      });
+      await loadStatus();
+    } catch {
+      setFeedback({ type: "error", text: "Network error connecting PriceLabs." });
+    } finally {
+      setSavingPricelabsAccount(false);
+    }
+  };
+
+  const handleDisconnectPriceLabs = async () => {
+    setSavingPricelabsAccount(true);
+    setFeedback(null);
+    try {
+      const token = await getIdToken();
+      const res = await fetch(`${getApiBaseUrl()}/api/integrations/pricelabs/disconnect`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        setFeedback({ type: "error", text: "Unable to disconnect PriceLabs right now." });
+        return;
+      }
+      setPricelabsTokenInput("");
+      setFeedback({ type: "success", text: "PriceLabs disconnected." });
+      await loadStatus();
+    } catch {
+      setFeedback({ type: "error", text: "Network error disconnecting PriceLabs." });
+    } finally {
+      setSavingPricelabsAccount(false);
+    }
+  };
+
+  const handleTogglePropertyPriceLabs = async (
+    p: PriceLabsPropertyMapping,
+    enable: boolean
+  ) => {
+    setSavingPricelabsPropId(p.id);
+    setFeedback(null);
+    try {
+      const token = await getIdToken();
+      const res = await fetch(
+        `${getApiBaseUrl()}/api/integrations/pricelabs/properties/${p.id}`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            pricingSource: enable ? "PRICELABS" : p.managementMode === "OWNERREZ" ? "OWNERREZ" : "VMP",
+          }),
+        }
+      );
+      const data = (await res.json()) as {
+        push?: { pushed?: boolean; warning?: string } | null;
+        error?: string;
+      };
+      if (!res.ok) {
+        setFeedback({ type: "error", text: data.error || "Unable to update PriceLabs setting." });
+        return;
+      }
+      setFeedback({
+        type: data.push?.warning ? "error" : "success",
+        text: data.push?.warning
+          ? `Saved PriceLabs preference for ${p.title}. Note: ${data.push.warning}`
+          : enable
+            ? `Enabled direct PriceLabs dynamic pricing sync for ${p.title}. VMP built-in AI pricing is paused for this listing.`
+            : `Disabled direct PriceLabs sync for ${p.title}.`,
+      });
+      await loadStatus();
+    } catch {
+      setFeedback({ type: "error", text: "Network error updating PriceLabs property setting." });
+    } finally {
+      setSavingPricelabsPropId(null);
+    }
+  };
+
   const handleCopy = async (id: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -374,30 +561,7 @@ export default function OwnerRezIntegrationPanel() {
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {/* VMP Built-In Option */}
-                  <button
-                    type="button"
-                    disabled={savingDefault()}
-                    onClick={() => void handleSetDefaultMode("VMP")}
-                    class={`text-left rounded-box border-2 p-4 space-y-2 transition cursor-pointer ${
-                      data().defaultManagementMode === "VMP"
-                        ? "border-primary bg-primary/5 ring-1 ring-primary"
-                        : "border-base-300 hover:border-primary/40"
-                    }`}
-                  >
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="font-bold text-sm">VMP Built-In Property Management</span>
-                      <Show when={data().defaultManagementMode === "VMP"}>
-                        <span class="badge badge-primary badge-xs">Default</span>
-                      </Show>
-                    </div>
-                    <p class="text-xs opacity-80">
-                      Manage calendars, AI Smart Pricing, seasonal overrides, automated guest
-                      messages, and lodging taxes directly inside Vacation Marketplace.
-                    </p>
-                  </button>
-
-                  {/* OwnerRez PMS Option */}
+                  {/* OwnerRez PMS Option (Primary for Pro Hosts) */}
                   <button
                     type="button"
                     disabled={savingDefault()}
@@ -409,15 +573,40 @@ export default function OwnerRezIntegrationPanel() {
                     }`}
                   >
                     <div class="flex items-center justify-between gap-2">
-                      <span class="font-bold text-sm">OwnerRez Property Management</span>
+                      <span class="font-bold text-sm">OwnerRez Property Management (Recommended for PMS Hosts)</span>
                       <Show when={data().defaultManagementMode === "OWNERREZ"}>
                         <span class="badge badge-primary badge-xs">Default</span>
                       </Show>
                     </div>
                     <p class="text-xs opacity-80">
-                      Keep OwnerRez as your central PMS for calendars, messaging, and ops. Guests
-                      still search, book &amp; pay on VMP while confirmed bookings sync straight to
-                      OwnerRez—and VMP pauses conflicting auto-messages &amp; AI rate changes.
+                      Keep OwnerRez (and PriceLabs via OwnerRez) as your central source of truth.
+                      Guests search, book &amp; pay on VMP with 0% host fee while confirmed bookings
+                      sync straight to OwnerRez—and VMP pauses conflicting auto-messages &amp; AI
+                      pricing.
+                    </p>
+                  </button>
+
+                  {/* VMP Starter Tools Option */}
+                  <button
+                    type="button"
+                    disabled={savingDefault()}
+                    onClick={() => void handleSetDefaultMode("VMP")}
+                    class={`text-left rounded-box border-2 p-4 space-y-2 transition cursor-pointer ${
+                      data().defaultManagementMode === "VMP"
+                        ? "border-primary bg-primary/5 ring-1 ring-primary"
+                        : "border-base-300 hover:border-primary/40"
+                    }`}
+                  >
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="font-bold text-sm">VMP Starter Tools (For Solo Hosts Without a PMS)</span>
+                      <Show when={data().defaultManagementMode === "VMP"}>
+                        <span class="badge badge-primary badge-xs">Default</span>
+                      </Show>
+                    </div>
+                    <p class="text-xs opacity-80">
+                      Don&apos;t use a PMS yet? Manage your calendar, simple rates (or connect
+                      PriceLabs directly below), guest messaging, and lodging taxes right inside
+                      Vacation Marketplace.
                     </p>
                   </button>
                 </div>
@@ -489,6 +678,66 @@ export default function OwnerRezIntegrationPanel() {
                     · {remoteProperties().length} active OwnerRez propert
                     {remoteProperties().length === 1 ? "y" : "ies"} available to link.
                   </p>
+                </Show>
+
+                <Show when={data().connected && remoteProperties().length > 0}>
+                  {(() => {
+                    const linkedIds = () =>
+                      new Set(
+                        data()
+                          .properties.map((p) => p.ownerrezPropertyId)
+                          .filter((id): id is string => Boolean(id))
+                      );
+                    const unlinked = () =>
+                      remoteProperties().filter((rp) => !linkedIds().has(rp.id));
+                    return (
+                      <Show when={unlinked().length > 0}>
+                        <div class="rounded-box border border-primary/30 bg-primary/5 p-3 space-y-2">
+                          <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-bold">
+                              1-Click Import from OwnerRez ({unlinked().length} unlinked)
+                            </span>
+                            <span class="text-[11px] opacity-75">
+                              Creates a DRAFT listing pre-filled with details, calendar &amp; rates
+                            </span>
+                          </div>
+                          <div class="space-y-1.5">
+                            <For each={unlinked()}>
+                              {(rp) => (
+                                <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-base-100 border border-base-300 px-3 py-2 text-xs">
+                                  <div>
+                                    <span class="font-semibold">{rp.name}</span>
+                                    <Show when={rp.city}>
+                                      <span class="opacity-70">
+                                        {" "}
+                                        · {rp.city}, {rp.state ?? ""}
+                                      </span>
+                                    </Show>
+                                    <Show when={rp.bedrooms != null}>
+                                      <span class="opacity-70">
+                                        {" "}
+                                        · {rp.bedrooms} bd · {rp.maxGuests ?? "?"} guests
+                                      </span>
+                                    </Show>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    class="btn btn-primary btn-xs"
+                                    disabled={importingRemoteId() === rp.id}
+                                    onClick={() => void handleImportRemoteProperty(rp)}
+                                  >
+                                    {importingRemoteId() === rp.id
+                                      ? "Importing..."
+                                      : "Import as Draft"}
+                                  </button>
+                                </div>
+                              )}
+                            </For>
+                          </div>
+                        </div>
+                      </Show>
+                    );
+                  })()}
                 </Show>
 
                 <Show when={!data().oauthConfigured}>
@@ -749,6 +998,162 @@ export default function OwnerRezIntegrationPanel() {
                     </For>
                   </div>
                 </Show>
+              </div>
+              {/* 4. PriceLabs Direct Dynamic Pricing Integration */}
+              <Show when={pricelabsStatus()}>
+                {(pl) => (
+                  <div class="card bg-base-100 border border-base-300 shadow-sm p-5 space-y-4">
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h3 class="font-bold text-base flex items-center gap-2">
+                          <Plug class="w-4 h-4 text-info" /> PriceLabs Dynamic Pricing Integration
+                        </h3>
+                        <p class="text-xs opacity-75 mt-0.5">
+                          Already push PriceLabs rates into <strong>OwnerRez</strong>? They sync
+                          automatically when OwnerRez is connected above. Use this section if you
+                          want to connect <strong>PriceLabs directly</strong> without a PMS.
+                        </p>
+                      </div>
+                      <Show
+                        when={pl().connected}
+                        fallback={
+                          <span class="badge badge-info badge-outline text-xs py-3 px-3">
+                            {pl().partnerApiConfigured
+                              ? "Partner API Ready"
+                              : "Ready for Partner Token"}
+                          </span>
+                        }
+                      >
+                        <div class="flex items-center gap-2">
+                          <span class="badge badge-success badge-sm gap-1">
+                            <CheckCircle2 class="w-3.5 h-3.5" /> Connected
+                          </span>
+                          <button
+                            type="button"
+                            class="btn btn-ghost btn-xs text-error gap-1"
+                            disabled={savingPricelabsAccount()}
+                            onClick={() => void handleDisconnectPriceLabs()}
+                          >
+                            <Unlink class="w-3.5 h-3.5" /> Disconnect
+                          </button>
+                        </div>
+                      </Show>
+                    </div>
+
+                    <form
+                      onSubmit={(e) => void handleConnectPriceLabs(e)}
+                      class="flex flex-wrap items-end gap-2"
+                    >
+                      <label class="form-control flex-1 min-w-[220px]">
+                        <span class="label-text text-xs font-semibold mb-1">
+                          PriceLabs Account Email or User Token
+                        </span>
+                        <input
+                          type="text"
+                          placeholder="you@domain.com or PriceLabs user token"
+                          class="input input-bordered input-sm w-full"
+                          value={pricelabsTokenInput()}
+                          onInput={(e) => setPricelabsTokenInput(e.currentTarget.value)}
+                          required
+                        />
+                      </label>
+                      <button
+                        type="submit"
+                        class="btn btn-info btn-sm"
+                        disabled={savingPricelabsAccount() || !pricelabsTokenInput().trim()}
+                      >
+                        {savingPricelabsAccount()
+                          ? "Saving..."
+                          : pl().connected
+                            ? "Update Token"
+                            : "Connect PriceLabs"}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-ghost btn-sm text-xs"
+                        onClick={() => setShowPricelabsSetup((v) => !v)}
+                      >
+                        {showPricelabsSetup() ? "Hide Partner Setup" : "Partner Webhook URL"}
+                      </button>
+                    </form>
+
+                    <Show when={showPricelabsSetup()}>
+                      <div class="rounded-box bg-base-200/60 border border-base-300 p-3 text-[11px] space-y-1 opacity-85">
+                        <p>
+                          <strong>PriceLabs Partner Sync URL (<code>sync_url</code>):</strong>{" "}
+                          <code>{pl().syncWebhookUrl}</code>
+                        </p>
+                        <p>
+                          Configure <code>PRICELABS_API_TOKEN</code> and optional{" "}
+                          <code>PRICELABS_WEBHOOK_SECRET</code> in your API environment once
+                          PriceLabs RM Partner API credentials are issued.
+                        </p>
+                      </div>
+                    </Show>
+
+                    <Show when={pl().connected && pl().properties.length > 0}>
+                      <div class="space-y-2 pt-2 border-t border-base-200">
+                        <p class="text-xs font-semibold">
+                          Direct PriceLabs Sync Per Property (Disables VMP Built-In AI Pricing)
+                        </p>
+                        <For each={pl().properties}>
+                          {(prop) => {
+                            const isEnabled = () => prop.pricingSource === "PRICELABS";
+                            return (
+                              <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-200/30 px-3 py-2 text-xs">
+                                <div>
+                                  <span class="font-semibold">{prop.title}</span>
+                                  <span class="opacity-70">
+                                    {" "}
+                                    · {prop.city}, {prop.stateProvince}
+                                  </span>
+                                  <Show when={prop.pricelabsSyncedAt}>
+                                    <span class="opacity-70">
+                                      {" "}
+                                      · Synced {formatUsDate(prop.pricelabsSyncedAt)}
+                                    </span>
+                                  </Show>
+                                </div>
+                                <button
+                                  type="button"
+                                  class={`btn btn-xs ${isEnabled() ? "btn-info" : "btn-outline"}`}
+                                  disabled={savingPricelabsPropId() === prop.id}
+                                  onClick={() => void handleTogglePropertyPriceLabs(prop, !isEnabled())}
+                                >
+                                  {savingPricelabsPropId() === prop.id
+                                    ? "Saving..."
+                                    : isEnabled()
+                                      ? "PriceLabs Active (Disable)"
+                                      : "Enable PriceLabs Sync"}
+                                </button>
+                              </div>
+                            );
+                          }}
+                        </For>
+                      </div>
+                    </Show>
+                  </div>
+                )}
+              </Show>
+
+              {/* 5. Coming Soon PMS Partners */}
+              <div class="card bg-base-100 border border-base-300 shadow-sm p-5 space-y-3">
+                <div>
+                  <h3 class="font-bold text-base">More PMS Integrations Coming Soon</h3>
+                  <p class="text-xs opacity-75 mt-0.5">
+                    We&apos;re expanding direct API partnerships across the most popular vacation
+                    rental PMS platforms. In the meantime, all of these work today via 2-way iCal
+                    sync under each listing&apos;s Calendar Sync button.
+                  </p>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  {["Hospitable", "Hostaway", "Guesty", "Lodgify"].map((name) => (
+                    <div class="rounded-box border border-base-300 bg-base-200/40 p-3 flex items-center justify-between gap-2">
+                      <span class="font-semibold">{name}</span>
+                      <span class="badge badge-ghost badge-xs">Planned</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           )}

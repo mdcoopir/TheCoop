@@ -91,6 +91,14 @@ export default function Navbar() {
                     <a href="/search" class="btn btn-ghost btn-sm gap-1.5">
                         <Search class="w-4 h-4" /> Explore
                     </a>
+                    <Show when={!canAccessHostDashboard()}>
+                        <a
+                            href={user() ? "/properties/new" : "/register?redirect=/properties/new"}
+                            class="btn btn-ghost btn-sm gap-1.5 text-primary font-semibold"
+                        >
+                            <Building2 class="w-4 h-4" /> List Your Property
+                        </a>
+                    </Show>
                     <Show when={user()}>
                         <a href="/trips" class="btn btn-ghost btn-sm">
                             My Trips

@@ -87,6 +87,9 @@ interface HostProperty {
   isFeatured?: boolean;
   airbnbIcalUrl?: string | null;
   vrboIcalUrl?: string | null;
+  managementMode?: "VMP" | "OWNERREZ";
+  ownerrezPropertyId?: string | null;
+  pricingSource?: "VMP" | "OWNERREZ" | "PRICELABS";
   icalExportToken?: string | null;
   externalCalendarSyncedAt?: string | null;
   mockAirbnbBookings?: MockBookingRange[];
@@ -971,7 +974,8 @@ export function HostDashboardView(props: { initialTab?: HostDashboardTabKey }) {
               <Building2 class="w-6 h-6 text-primary" /> Host Dashboard
             </h1>
             <p class="text-sm opacity-75">
-              Manage your listings, earnings &amp; taxes, guest messaging, and ad campaigns.
+              Manage your listings, OwnerRez &amp; PriceLabs sync, earnings &amp; taxes, guest
+              messaging, and ad campaigns.
             </p>
           </div>
 
@@ -1169,6 +1173,22 @@ export function HostDashboardView(props: { initialTab?: HostDashboardTabKey }) {
                             </p>
                           </div>
                           <div class="flex flex-wrap items-center gap-1.5">
+                            <Show when={prop.managementMode === "OWNERREZ"}>
+                              <span
+                                class="badge badge-secondary badge-sm font-semibold"
+                                title="Calendar, rates, and auto-messages defer to OwnerRez"
+                              >
+                                OwnerRez Managed
+                              </span>
+                            </Show>
+                            <Show when={prop.pricingSource === "PRICELABS"}>
+                              <span
+                                class="badge badge-info badge-sm font-semibold"
+                                title="Daily rates and min-stays sync from PriceLabs"
+                              >
+                                PriceLabs Synced
+                              </span>
+                            </Show>
                             <Show when={prop.isFeatured}>
                               <span
                                 class="badge badge-warning badge-sm gap-1 font-semibold"

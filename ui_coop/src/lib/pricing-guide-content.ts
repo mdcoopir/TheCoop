@@ -262,14 +262,13 @@ export function getPricingGuideFieldInfo(
         moreDetails:
           "Every booking quote evaluates your chosen strategy strictly—for example, Steady Flat Rate ignores weekend/seasonal fields, whereas AI Smart Pricing layers metro seasonality, day-of-week demand, holidays, lead-time curves, and pacing inside your Floor & Ceiling.",
       },
-      aiRecommendedLabel: ctx.isHostPlus
-        ? "AI Smart Pricing Agent (Beta)"
-        : "Full Dynamic Strategy (or AI Smart Pricing with Host Plus)",
+      aiRecommendedLabel:
+        "OwnerRez / PriceLabs Sync (if you use them) or Steady Flat Rate / Optional AI Starter Pricing",
       whyAiRecommended: {
         summary:
-          "Vacation rental demand swings 30–150% between slow weekdays and peak holiday weekends; dynamic pricing captures peak revenue without leaving slow nights empty.",
+          "If you already use PriceLabs or OwnerRez, connect them under Host Dashboard → PMS & Pricing Integrations so they stay your single source of truth. Otherwise, our built-in starter options help solo hosts price competitively.",
         moreDetails:
-          "Static flat rates almost always under-price holidays/weekends (leaving money on the table) while over-pricing slow off-season weekdays (causing empty calendars). AI Smart Pricing automates those adjustments continuously.",
+          "Vacation Marketplace is built to work seamlessly alongside OwnerRez and PriceLabs rather than forcing you to rebuild your pricing setup. For solo hosts without external pricing software, optional built-in weekend, seasonal, or AI starter pricing covers the essentials.",
       },
       whenToUseOther: {
         summary:
@@ -540,7 +539,7 @@ export function getPricingGuideFieldInfo(
       whyAiRecommended: {
         summary: `At ~70% of your ${fmtDollars(effectiveBase)} base, ${fmtDollars(recFloor)} gives AI room to capture off-season & last-minute bookings while protecting your break-even costs.`,
         moreDetails:
-          "Setting your floor too close to your base rate (e.g., 95% of base) prevents AI from filling slow midweek or off-season nights. ~65–75% of base is the proven PriceLabs-style sweet spot.",
+          "Setting your floor too close to your base rate (e.g., 95% of base) prevents dynamic pricing from filling slow midweek or off-season nights. Roughly 65–75% of base is a proven industry sweet spot.",
       },
       whenToUseOther: {
         summary:
@@ -720,7 +719,7 @@ export function getPricingGuideFieldInfo(
         summary:
           "Prevents bargain hunters from locking up next year's prime dates early while still converting serious planners at a healthy premium.",
         moreDetails:
-          "PriceLabs uses this exact linear far-out ramp across almost all vacation markets because early bookers have lower price sensitivity.",
+          "Industry revenue-management systems use this linear far-out ramp across most vacation markets because early bookers have lower price sensitivity. (If you already use PriceLabs, connect it under Integrations to push your exact PriceLabs rates directly.)",
       },
       whenToUseOther: {
         summary:
@@ -751,7 +750,7 @@ export function getPricingGuideFieldInfo(
         summary:
           "Short-Term maximizes nightly ADR for typical vacation rentals, and accurate Standout Perks prevent over- or under-pricing relative to neighbors.",
         moreDetails:
-          "Our PriceLabs benchmarks showed that accurate perk tagging (like Private Pool on a Kissimmee resort home) brings cold-start AI pricing within ~2–5% of market leaders.",
+          "Accurate perk tagging (like Private Pool on a resort home) helps ensure built-in starter pricing compares your listing against true peer properties.",
       },
       whenToUseOther: {
         summary:
@@ -842,7 +841,7 @@ export function getPricingGuideFieldInfo(
       whyAiRecommended: {
         summary: "Captures real revenue spikes on major holidays and local events without over-shooting booked market rates.",
         moreDetails:
-          "Benchmarked against PriceLabs across 360-day calendars—Recommended hit within $1–$5 of PriceLabs on major holidays.",
+          "Recommended applies calibrated holiday and local event multipliers while respecting your Maximum Price Ceiling.",
       },
       whenToUseOther: {
         summary:
@@ -896,7 +895,7 @@ export function getPricingGuideFieldInfo(
         summary:
           "Any filled box overrides that exact parameter inside the nightly rate formula; blank boxes stay on Auto.",
         moreDetails:
-          "Example: PriceLabs power users migrating an existing listing can type their exact 'Last-Min 20% over 10 days' or 'Far-Out +19%' rules here.",
+          "Example: hosts who prefer explicit rules can enter exact values like 'Last-Min 20% over 10 days' or 'Far-Out +19%' here—or connect PriceLabs directly under Host Dashboard → Integrations to sync your PriceLabs calendar automatically.",
       },
       aiRecommendedLabel: "Leave Blank (Auto from Profile)",
       whyAiRecommended: {
@@ -906,7 +905,7 @@ export function getPricingGuideFieldInfo(
       },
       whenToUseOther: {
         summary:
-          "Fill these in if you're migrating exact custom rules from PriceLabs/Beyond or want a shorter last-minute window (e.g., 3 days instead of 14).",
+          "Fill these in if you want tighter custom rules (e.g., a 3-day last-minute window)—or connect PriceLabs directly if you already manage dynamic pricing there.",
         moreDetails:
           "For example, Branson hosts who get lots of 4-to-7-day drive-to bookings often tighten Last-Min Window to 3–5 days so they don't discount a week ahead.",
       },
@@ -920,7 +919,7 @@ export function getPricingGuideFieldInfo(
       whatItIs: {
         summary: "Optional tiered price floors: a separate higher floor for weekends, plus higher weekday/weekend floors for bookings far in advance.",
         moreDetails:
-          "Just like PriceLabs' Min Weekend Price and Min Far-Out Price—ensures you never sell a Saturday night or a date 60+ days away at your rock-bottom off-season floor.",
+          "Ensures you never sell a Saturday night or a date 60+ days away at your rock-bottom off-season floor.",
       },
       howItIsUsed: {
         summary:
@@ -932,7 +931,7 @@ export function getPricingGuideFieldInfo(
       whyAiRecommended: {
         summary: "Most hosts only need one simple Minimum Floor; tiered floors are an optional power-user tool for protecting future dates.",
         moreDetails:
-          "Note: In our Branson benchmark, adding Min Weekend ($98) and Far-Out Floors ($107/$116 beyond 30 days) lifted accuracy vs. custom PriceLabs settings to 90.3%!",
+          "Tiered floors let you keep a competitive last-minute midweek floor while protecting weekend and far-out booking value.",
       },
       whenToUseOther: {
         summary:

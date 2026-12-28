@@ -465,33 +465,25 @@ export const DEFAULT_HOST_PRICING_STRATEGY: HostDefaultPricingStrategy = {
 
 export const PRICING_STRATEGY_OPTIONS: PricingStrategyOption[] = [
   {
-    id: "AI_DYNAMIC",
-    label: "AI Smart Pricing Agent",
-    tagline: "AI market-driven rate ± your offset",
-    description:
-      "Specialized AI agent prices your rental from comps, amenities & demand—plus or minus your specified $ or % amount.",
-    requiresHostPlus: true,
-  },
-  {
     id: "FIXED_BASE",
-    label: "Steady Flat Rate",
-    tagline: "Simple & predictable year-round",
+    label: "Steady Flat Rate (or PMS / PriceLabs Synced)",
+    tagline: "Best when syncing rates from OwnerRez or PriceLabs",
     description:
-      "Keep one consistent nightly rate every night with optional min/max stay rules.",
+      "Use one clean base nightly rate with calendar overrides—ideal if OwnerRez or PriceLabs pushes your daily rates, or if you prefer simple flat pricing.",
   },
   {
     id: "WEEKEND_PREMIUM",
     label: "Weekend & Weekday Pricing",
-    tagline: "Earn more on Fri–Sat peak nights",
+    tagline: "Starter tool: earn more on Fri–Sat peak nights",
     description:
       "Charge a higher rate on peak weekend nights while keeping weekdays competitive.",
   },
   {
     id: "SEASONAL_AND_HOLIDAY",
     label: "Seasonal & Holiday Rates",
-    tagline: "Capture peak season & event demand",
+    tagline: "Starter tool: capture peak season & event demand",
     description:
-      "Set date-range pricing windows—each season can use a fixed price or AI price ± your offset.",
+      "Set custom date-range pricing windows for peak seasons and holidays.",
   },
   {
     id: "LENGTH_OF_STAY",
@@ -502,10 +494,18 @@ export const PRICING_STRATEGY_OPTIONS: PricingStrategyOption[] = [
   },
   {
     id: "SMART_BALANCED",
-    label: "Full Dynamic Strategy",
+    label: "Combined Starter Rules",
     tagline: "Weekends + Seasons + Stay Discounts",
     description:
-      "Combine weekend premiums, seasonal/holiday overrides (Fixed or AI ± offset), and stay discounts.",
+      "Combine weekend premiums, seasonal/holiday windows, and weekly/monthly stay discounts without external pricing software.",
+  },
+  {
+    id: "AI_DYNAMIC",
+    label: "AI Starter Pricing (Optional)",
+    tagline: "Built-in starter pricing for hosts without PriceLabs",
+    description:
+      "Optional built-in AI rate suggestions for solo hosts who don't already use PriceLabs or a PMS. Connect PriceLabs or OwnerRez anytime to let them manage daily rates instead.",
+    requiresHostPlus: true,
   },
 ];
 

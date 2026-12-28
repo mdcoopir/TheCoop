@@ -1499,6 +1499,26 @@ export default function NewPropertyPage() {
               data-property-tab="basics"
               class={activeTab() === "basics" ? "space-y-6" : "hidden"}
             >
+            {/* Fast-Path for OwnerRez & PriceLabs Hosts */}
+            <div class="rounded-box border border-primary/30 bg-primary/5 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div class="space-y-0.5">
+                <p class="font-bold text-sm">
+                  Already use OwnerRez or PriceLabs? Keep your tools in charge.
+                </p>
+                <p class="opacity-80">
+                  Vacation Marketplace is a 0% host-fee booking channel—import properties in 1 click
+                  from OwnerRez or sync daily rates from PriceLabs instead of entering everything
+                  manually.
+                </p>
+              </div>
+              <a
+                href="/dashboard?tab=integrations"
+                class="btn btn-primary btn-xs shrink-0"
+              >
+                Import / Connect PMS &amp; PriceLabs
+              </a>
+            </div>
+
             {/* 1. PROPERTY ADDRESS & COORDINATES */}
             <section class="card bg-base-100 border border-base-300 shadow-sm p-5 space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-2">

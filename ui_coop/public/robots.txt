@@ -1,0 +1,13 @@
+User-agent: *
+Allow: /
+Allow: /search
+Allow: /properties/
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /account
+Disallow: /trips
+Disallow: /messages
+Disallow: /login
+Disallow: /register
+
+Sitemap: https://vacationsmarketplace.com/sitemap.xml

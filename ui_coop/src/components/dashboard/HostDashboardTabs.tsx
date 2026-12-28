@@ -22,11 +22,11 @@ export default function HostDashboardTabs(props: HostDashboardTabsProps) {
     icon: HostDashboardTabKey;
   }> = [
     { key: "overview", label: "Overview & Listings", icon: "overview" },
+    { key: "integrations", label: "PMS & Pricing", icon: "integrations" },
     { key: "calendar", label: "Calendar", icon: "calendar" },
     { key: "financials", label: "Earnings & Taxes", icon: "financials" },
     { key: "messages", label: "Inbox & Auto-Messages", icon: "messages" },
     { key: "ads", label: "Ad Manager", icon: "ads" },
-    { key: "integrations", label: "PMS & OwnerRez", icon: "integrations" },
   ];
 
   const renderIcon = (icon: HostDashboardTabKey) => {
